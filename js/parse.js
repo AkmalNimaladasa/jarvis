@@ -172,7 +172,7 @@
   function parse1(s, raw, now) {
     var m;
     if (!s) return { intent: 'greet' };
-    if (/^(hear|understand) me$|^(can|do) you hear me|^are you (there|listening|on|awake|working|alive|ok)|^(you there|anyone there|testing|test|mic test|is this (thing )?(on|working)|can you understand me|hello\?*)( jarvis)?$/.test(s)) return { intent: 'hear' };
+    if (/^(hear|understand) me$|^(can|do) you hear me|^are you (there|listening|on|awake|working|alive|ok)|^(you there|anyone there|testing|test|mic test|is this (thing )?(on|working)|can you understand me)( jarvis)?$/.test(s)) return { intent: 'hear' };
     if (/^(how are you|how're you|how are things|how's it going|how do you do|what's up|whats up|sup|you good|how have you been)\b/.test(s)) return { intent: 'small', k: 'how' };
     if (/^(who (made|built|created) you|who's your (creator|boss|owner))/.test(s)) return { intent: 'small', k: 'who' };
     if (/^(good ?night|bye|goodbye|see you|later|sleep well|i'm going to (sleep|bed)|going to sleep)\b/.test(s)) return { intent: 'small', k: 'bye' };
@@ -207,6 +207,13 @@
     if ((m = s.match(/^(?:save|add|store|update) (?:contact |the number |number )?(?:for )?(.+?)(?:'s)? (?:number|phone|mobile|contact)?(?: is| as| to|:)? ?(\+?\d[\d -]{7,})$/)) || (m = s.match(/^(.+?)'s (?:number|phone|mobile)(?: number)? is (\+?\d[\d -]{7,})$/))) return { intent: 'contact', name: clean(m[1].replace(/^(my|contact) /, '')), phone: m[2].replace(/[ -]/g, '') };
     if ((m = s.match(/^(?:save |add )?(.+?)(?:'s)? email(?: address)?(?: is| as|:)? ?(\S+@\S+\.\w+)$/))) return { intent: 'contact', name: clean(m[1].replace(/^(my|contact) /, '')), email: m[2] };
     if (/^(my )?contacts$|^(list|show) (my )?contacts$/.test(s)) return { intent: 'listContacts' };
+    if ((m = s.match(/^(?:reply|respond|answer)(?: to)? (.+?)(?: saying| that| with|:) (.+)$/))) return { intent: 'reply', to: clean(m[1].replace(/^(the )?(last )?(email|mail) (from )?/, '')), body: m[2] };
+    if ((m = s.match(/^(?:any |do i have any |did i get any |are there any |show |read |check )?(?:new |unread |recent )?(?:emails?|mails?|messages?)(?: in gmail)? (?:from|by) (.+?)(?: today| this week)?$/))) return { intent: 'mailQ', from: clean(m[1]) };
+    if ((m = s.match(/^(?:search|find|look for)(?: my)? (?:emails?|mail|gmail|inbox)(?: for| about)? (.+)$/)) || (m = s.match(/^(?:find|search for) (?:the )?(?:email|mail) (?:about|with|for) (.+)$/))) return { intent: 'mailQ', q: clean(m[1]) };
+    if (/^(read|open|show)( me)? (the )?(latest|last|newest|first|top) (email|mail)$/.test(s)) return { intent: 'mailRead' };
+    if (/^(mark (all |them |my emails |everything )?(as )?read|clear (my )?inbox)$/.test(s)) return { intent: 'mailMark' };
+    if ((m = s.match(/^(?:what's|what is|whats|what do i have|anything|show me|read me|check) (?:on |in )?(?:my )?(?:calendar|schedule|agenda)?(?: on| for)? ?(today|tomorrow|this week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)?(?: on my calendar| in my calendar)?$/)) && /calendar|schedule|agenda|today|tomorrow|week|day$/.test(s) && /calendar|schedule|agenda|what do i have|anything/.test(s)) return { intent: 'calQ', when: m[1] || 'today' };
+    if ((m = s.match(/^(?:am i (?:free|busy)|do i have anything) (.+)$/))) return { intent: 'calQ', when: clean(m[1]) };
     if (/^(?:check|read|open|show|any|do i have|what's in|whats in|go to|launch)\b.*\b(?:emails?|gmail|inbox|mail)\b|^(?:new |unread )?(?:emails?|mail|inbox|gmail)$/.test(s) && !/^(?:check|read|open|show) (?:the )?(?:email|mail) (?:to|from) /.test(s)) return { intent: 'checkMail' };
     if ((m = s.match(/^(?:send (?:an |a )?(?:email|mail|e-mail)|email|mail|e-mail|write (?:an |a )?(?:email|mail)|draft (?:an |a )?(?:email|mail)|compose (?:an |a )?(?:email|mail))(?: to)? (.+)$/))) { var e1 = splitMsg(m[1]); return { intent: 'email', to: e1.to, body: e1.body }; }
     if (/^(open|launch|go to) whatsapp$|^whatsapp$/.test(s)) return { intent: 'open', app: 'whatsapp' };
@@ -214,12 +221,13 @@
     if ((m = s.match(/^(?:add|put|save|write|make|create|take)(?: a)?(?: note)? (.+?) (?:to|in|on|into) (?:my |the )?(?:google )?keep(?: notes?)?$/)) || (m = s.match(/^(?:(?:add|save|put|write|make|create|take)(?: a)? (?:note )?(?:to|in|on|into) (?:my )?(?:google )?keep|keep(?: note)?|google keep|note (?:to|in) keep)[:,]? (.+)$/))) return { intent: 'keep', text: clean(m[1]) };
     if ((m = s.match(/^(?:add|put) (.+?) (?:to|on) (?:my |the )?(shopping|grocery|groceries) list$/))) return { intent: 'keep', text: clean(m[1]), title: 'Shopping list' };
     if (/^(open|launch|go to) (google )?keep$/.test(s)) return { intent: 'open', app: 'keep' };
+    if ((m = s.match(/^(?:what's|what is|show|read)(?: on| in)? (?:my |the )?(shopping|grocery|groceries) list$/)) || /^(my )?(shopping|grocery) list$/.test(s)) return { intent: 'listQ', list: 'Shopping list' };
     if ((m = s.match(/^(?:add|put) (.+?) (?:to|in|on) (?:my )?(?:google )?calendar$/)) || (m = s.match(/^(?:add (?:to|in) (?:my )?calendar|put (?:in|on) (?:my )?calendar|schedule(?: an?)?|calendar|book(?: an?)?|add (?:an )?event|create (?:an )?event|new event|block(?: out)?(?: time for)?)[:,]? (.+)$/)) || (m = s.match(/^((?:meeting|call|appointment|lunch|dinner) with .+)$/))) {
       var cw = parseWhen(m[1], now);
       if (cw) return { intent: 'calendar', text: clean(cw.rest) || 'Event', at: cw.date.getTime(), hasTime: cw.hasTime, recur: cw.recur };
       if (!/^(meeting|call|appointment|lunch|dinner) with /.test(m[1]) || /calendar|schedule|event/.test(s)) return { intent: 'calNoTime', text: clean(m[1]) };
     }
-    if (/^(open|show|check) (my |google )?calendar$|^what's on my calendar|^my (calendar|schedule)$/.test(s)) return { intent: 'open', app: 'calendar' };
+    if (/^(open|launch|go to) (my |google )?calendar$/.test(s)) return { intent: 'open', app: 'calendar' };
     if ((m = s.match(/^(?:call|phone|ring|dial|video call) (.+)$/)) && !parseWhen(m[1], now)) return { intent: 'call', to: clean(m[1].replace(/^(my) /, '').replace(/ (now|right now|on whatsapp)$/, '')), wa: /whatsapp|video/.test(s) };
     if ((m = s.match(/^(?:navigate|directions|get directions|take me|drive me|route|how do i get|how to get)(?: me)?(?: to| home)?(?: to)? (.+)$/))) return { intent: 'maps', q: clean(m[1]), dir: true };
     if ((m = s.match(/^(?:where is|where's|find|show me|map of|nearest|find me a|find a) (.+?)(?: near me| nearby| on (?:the )?map)?$/)) && /near|nearest|nearby|map|where|restaurant|mosque|masjid|pharmacy|atm|petrol|fuel|shop|hospital|cafe/.test(s)) return { intent: 'maps', q: clean(m[1]) + (/nearest|near me|nearby/.test(s) ? ' near me' : '') };

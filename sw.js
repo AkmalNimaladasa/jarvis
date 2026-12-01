@@ -1,5 +1,5 @@
-var CACHE = 'jarvis-v3';
-var SHELL = ['./', 'index.html', 'css/style.css?v=3', 'js/parse.js?v=3', 'js/app.js?v=3', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
+var CACHE = 'jarvis-v4';
+var SHELL = ['./', 'index.html', 'css/style.css?v=4', 'js/parse.js?v=4', 'js/google.js?v=4', 'js/app.js?v=4', 'js/tts-worker.js?v=4', 'manifest.webmanifest', 'icons/icon-192.png', 'icons/icon-512.png'];
 self.addEventListener('install', function (e) { e.waitUntil(caches.open(CACHE).then(function (c) { return c.addAll(SHELL); }).then(function () { return self.skipWaiting(); })); });
 self.addEventListener('activate', function (e) { e.waitUntil(caches.keys().then(function (ks) { return Promise.all(ks.filter(function (k) { return k !== CACHE; }).map(function (k) { return caches.delete(k); })); }).then(function () { return self.clients.claim(); })); });
 self.addEventListener('fetch', function (e) {

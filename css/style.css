@@ -133,3 +133,6 @@ h2 .mini{float:right;font-size:11px;letter-spacing:.02em;text-transform:none;tex
 .ringer{position:fixed;inset:0;z-index:30;background:#04080f;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:16px;padding:24px}
 .ringer .rt{font-size:56px;font-weight:200;color:#fff}.ringer .rx{font-size:20px;color:var(--cy)}.ringer .row2{width:100%;max-width:360px}
 .ringer .reactor{animation:pulse 1s infinite;width:140px;height:140px}
+
+body.thinking .reactor .r0{animation-duration:1s;stroke:var(--gold)}
+details summary{cursor:pointer;color:var(--cy);margin-top:8px}details code{color:var(--gold);word-break:break-all}

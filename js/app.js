@@ -20,7 +20,7 @@
   function cap(s) { return s ? s[0].toUpperCase() + s.slice(1) : s; }
 
   /* ---------- state ---------- */
-  var DEF = { name: '', title: 'Sir', chat: [], rems: [], tasks: [], habits: [{ id: 'gym', name: 'Gym', icon: '🏋️' }, { id: 'read', name: 'Read 20 min', icon: '📖' }, { id: 'quran', name: 'Quran', icon: '📗' }], hlog: {}, water: {}, waterGoal: 8, pray: {}, mood: [], sleep: [], spend: [], journal: [], goals: [], topic: '', sent: {}, voice: true, rate: 1, voiceName: '', budget: 0, lastBrief: '', onboard: false, contacts: [], xp: 0, freezes: 1, frozen: {}, nudgeH: 20, lang: 'en-GB', convo: true, mailApp: 'gmail', lastFired: null };
+  var DEF = { name: '', title: 'Sir', chat: [], rems: [], tasks: [], habits: [{ id: 'gym', name: 'Gym', icon: '🏋️' }, { id: 'read', name: 'Read 20 min', icon: '📖' }, { id: 'quran', name: 'Quran', icon: '📗' }], hlog: {}, water: {}, waterGoal: 8, pray: {}, mood: [], sleep: [], spend: [], journal: [], goals: [], topic: '', sent: {}, voice: true, rate: 1, voiceName: '', budget: 0, lastBrief: '', onboard: false, contacts: [], xp: 0, freezes: 1, frozen: {}, nudgeH: 20, lang: 'en-GB', convo: true, mailApp: 'gmail', lastFired: null, gcid: '', gmail: '', neural: false, fx: true, kvoice: 'bm_george', kspeed: 1.05 };
   var S;
   function load() {
     var raw = null; try { raw = JSON.parse(localStorage.getItem(KEY)); } catch (e) { raw = null; }
@@ -42,15 +42,74 @@
     var gb = voices.filter(function (x) { return /en[-_]GB/i.test(x.lang); });
     return gb.find(function (x) { return /male|daniel|arthur|george|oliver|rishi|uk english male|gbb|gbd|rjs/i.test(x.name) && !/female/i.test(x.name); }) || gb[0] || voices.find(function (x) { return /^en/i.test(x.lang); }) || null;
   }
+  /* ---------- JARVIS neural voice: Kokoro on-device + radio/AI filter ---------- */
+  var kw = null, kReady = false, kPct = 0, kQueue = [], kPlaying = false, kGen = 0, kId = 0, kSrc = null, kCb = {};
+  function kInit() {
+    if (kw || !window.Worker) return;
+    try { kw = new Worker('js/tts-worker.js?v=4', { type: 'module' }); } catch (e) { kw = null; return; }
+    kw.onmessage = function (e) {
+      var d = e.data;
+      if (d.type === 'progress') { kPct = d.pct; var el = $('#kst'); if (el) el.textContent = 'downloading ' + kPct + '%'; }
+      else if (d.type === 'ready') { kReady = true; var el2 = $('#kst'); if (el2) el2.textContent = 'ready ✓'; if (!S.kAnnounced) { S.kAnnounced = true; save(); speak('Voice systems online, ' + T() + '. How do I sound?'); } }
+      else if (d.type === 'error') { kw = null; S.neural = false; save(); toast('Could not load the JARVIS voice: ' + d.msg); }
+      else if (d.type === 'audio' || d.type === 'genfail') { var cb = kCb[d.id]; delete kCb[d.id]; if (cb) cb(d); }
+    };
+    kw.postMessage({ type: 'load' });
+  }
+  function kGenerate(text) { return new Promise(function (res) { var id = ++kId; kCb[id] = res; kw.postMessage({ type: 'gen', id: id, text: text, voice: S.kvoice, speed: S.kspeed }); }); }
+  function fxChain(ctx, src) {
+    if (!S.fx) { src.connect(ctx.destination); return; }
+    var hp = ctx.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 140;
+    var pres = ctx.createBiquadFilter(); pres.type = 'peaking'; pres.frequency.value = 3200; pres.Q.value = 0.9; pres.gain.value = 4;
+    var lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 9000;
+    var comp = ctx.createDynamicsCompressor(); comp.threshold.value = -20; comp.ratio.value = 3;
+    // short modulated delay = the faint metallic "AI" shimmer
+    var dl = ctx.createDelay(0.05); dl.delayTime.value = 0.011; var lfo = ctx.createOscillator(), lg = ctx.createGain(); lfo.frequency.value = 0.35; lg.gain.value = 0.002; lfo.connect(lg); lg.connect(dl.delayTime); lfo.start();
+    var wet = ctx.createGain(); wet.gain.value = 0.22;
+    // tiny room
+    var rv = ctx.createDelay(0.2); rv.delayTime.value = 0.06; var fb = ctx.createGain(); fb.gain.value = 0.18; var rvw = ctx.createGain(); rvw.gain.value = 0.12; rv.connect(fb); fb.connect(rv);
+    src.connect(hp); hp.connect(pres); pres.connect(lp); lp.connect(comp);
+    lp.connect(dl); dl.connect(wet); wet.connect(comp); lp.connect(rv); rv.connect(rvw); rvw.connect(comp);
+    comp.connect(ctx.destination);
+    src.onended = function () { try { lfo.stop(); } catch (e) {} };
+  }
+  function kPlayNext(gen) {
+    if (gen !== kGen) return;
+    if (!kQueue.length) { kPlaying = false; spokeDone(); return; }
+    kPlaying = true;
+    var job = kQueue.shift();
+    job.then(function (d) {
+      if (gen !== kGen) return;
+      if (d.type !== 'audio') return kPlayNext(gen);
+      actx = actx || new (window.AudioContext || window.webkitAudioContext)();
+      if (actx.state === 'suspended') actx.resume();
+      var buf = actx.createBuffer(1, d.pcm.length, d.sr); buf.copyToChannel(d.pcm, 0);
+      var src = actx.createBufferSource(); src.buffer = buf; fxChain(actx, src); kSrc = src;
+      document.body.classList.add('speaking');
+      src.onended = (function (o) { return function () { if (o) o(); kPlayNext(gen); }; })(src.onended);
+      src.start();
+    });
+  }
+  function kStop() { kGen++; kQueue = []; kPlaying = false; if (kSrc) try { kSrc.stop(); } catch (e) {} kSrc = null; }
+  function spokeDone() { document.body.classList.remove('speaking'); if (relisten) { relisten = false; setTimeout(function () { if (!listening && view === 'talk') listen(); }, 250); } }
+  function speakText(text) { return text.replace(/<[^>]+>/g, ' ').replace(/[•·]/g, ',').replace(/Rs (\d)/g, '$1 rupees').replace(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF\u2B00-\u2BFF\uFE0F]/gu, '').replace(/\bJARVIS\b/g, 'Jarvis').replace(/\s+/g, ' ').trim(); }
   function speak(text) {
-    if (!S.voice || !synth) return;
+    if (!S.voice) return;
+    if (S.neural && kReady && kw) {
+      if (synth) synth.cancel(); kStop();
+      var gen = kGen, parts = speakText(text).match(/[^.!?;]+[.!?;]*/g) || [];
+      var chunks = []; parts.forEach(function (p) { p = p.trim(); if (!p) return; if (chunks.length && (chunks[chunks.length - 1] + ' ' + p).length < 160) chunks[chunks.length - 1] += ' ' + p; else chunks.push(p); });
+      chunks.slice(0, 8).forEach(function (c) { kQueue.push(kGenerate(c)); });
+      kPlayNext(gen); return;
+    }
+    if (!synth) return;
     try {
       synth.cancel();
-      var u = new SpeechSynthesisUtterance(text.replace(/<[^>]+>/g, '').replace(/[•·]/g, ',').replace(/Rs /g, 'rupees ').replace(/[\u{1F300}-\u{1FAFF}\u2600-\u27BF]/gu, ''));
+      var u = new SpeechSynthesisUtterance(speakText(text));
       var v = bestVoice(); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-GB';
       u.rate = S.rate || 1; u.pitch = 0.9;
       u.onstart = function () { document.body.classList.add('speaking'); };
-      u.onend = u.onerror = function () { document.body.classList.remove('speaking'); if (relisten) { relisten = false; setTimeout(function () { if (!listening && view === 'talk') listen(); }, 250); } };
+      u.onend = u.onerror = spokeDone;
       synth.speak(u);
     } catch (e) {}
   }
@@ -61,7 +120,7 @@
   function listen() {
     if (!SR) { toast('Voice input needs Chrome on Android. You can type instead.'); $('#inp').focus(); return; }
     if (listening) { try { rec.stop(); } catch (e) {} return; }
-    if (synth) synth.cancel();
+    if (synth) synth.cancel(); kStop();
     rec = new SR(); rec.lang = S.lang || 'en-GB'; rec.interimResults = true; rec.maxAlternatives = 5; rec.continuous = false;
     var final = '', alts = [];
     rec.onstart = function () { listening = true; document.body.classList.add('listening'); setLive('Listening…'); beep(880); };
@@ -321,6 +380,89 @@
     var top = sc.filter(function (x) { return x[0] > 0; }).sort(function (a, b) { return b[0] - a[0]; }).slice(0, 3).map(function (x) { return x[1]; });
     return top.length ? top : ['Help', 'Briefing'];
   }
+  /* ---------- live Google connector (Gmail, Calendar, Tasks) ---------- */
+  var G_INT = ['checkMail', 'mailQ', 'mailRead', 'mailMark', 'email', 'reply', 'calendar', 'calQ', 'keep', 'listQ', 'task', 'listTasks', 'briefing', 'greet'];
+  var lastMail = [];
+  function gConnect(fresh) {
+    return JG.connect(S.gcid, S.gmail, fresh).then(function () { return JG.me().then(function (em) { S.gmail = em; save(); return em; }); });
+  }
+  function relDay(w) {
+    var now = new Date(), t0 = dayStart(), dn = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday'];
+    w = (w || 'today').toLowerCase().replace(/^(on|for) /, '');
+    if (w === 'tomorrow') return [t0 + DAY, t0 + 2 * DAY, 'tomorrow'];
+    if (/week/.test(w)) return [Date.now(), t0 + 7 * DAY, 'over the next 7 days'];
+    var i = dn.indexOf(w.replace(/s$/, '')); if (i >= 0) { var df = (i - now.getDay() + 7) % 7 || 7; return [t0 + df * DAY, t0 + (df + 1) * DAY, 'on ' + cap(dn[i])]; }
+    var pw = JP.parseWhen(w, now); if (pw) { var ds = dayStart(pw.date.getTime()); return [ds, ds + DAY, fmtD(ds).toLowerCase() === 'today' ? 'today' : 'on ' + fmtD(ds)]; }
+    return [Date.now(), t0 + DAY, 'for the rest of today'];
+  }
+  function mailLine(m, i) { return (i + 1) + '. ' + m.from + ': ' + m.subject; }
+  function gRun(r, text) {
+    var now = Date.now(); acts = null;
+    var p;
+    switch (r.intent) {
+      case 'greet': case 'briefing':
+        p = Promise.all([JG.mail('is:unread in:inbox category:primary', 3).catch(function () { return null; }), JG.events(Date.now(), dayStart() + DAY).catch(function () { return null; })]).then(function (x) {
+          var b = briefing(), m = x[0], ev = x[1];
+          if (ev) b += ev.length ? ' On your calendar: ' + ev.map(function (e) { return e.title + (e.allDay ? '' : ' at ' + fmtT(e.t)); }).join('; ') + '.' : ' Nothing else on your calendar today.';
+          if (m) { lastMail = m.list; b += m.list.length ? ' You have ' + (m.total > 3 ? 'about ' + m.total : m.list.length) + ' unread email' + (m.list.length > 1 ? 's' : '') + ', latest from ' + m.list.slice(0, 2).map(function (q) { return q.from; }).join(' and ') + '.' : ' Inbox is clear.'; }
+          return b;
+        }); break;
+      case 'checkMail':
+        p = JG.mail('is:unread in:inbox category:primary', 5).then(function (m) { lastMail = m.list; if (!m.list.length) return 'No unread emails in your primary inbox, ' + T() + '.';
+          acts = [{ l: 'Read the first', say: 'read the latest email' }, { l: 'Mark all read', say: 'mark all as read' }, { l: 'Open Gmail', u: 'https://mail.google.com/mail/u/0/#inbox' }];
+          return 'You have ' + (m.total > 5 ? 'about ' + m.total + ' unread. The latest 5' : m.list.length + ' unread') + ': ' + m.list.map(mailLine).join('; ') + '.'; }); break;
+      case 'mailQ':
+        var q = r.from ? 'from:(' + r.from + ')' : r.q;
+        p = JG.mail(q, 5).then(function (m) { lastMail = m.list; if (!m.list.length) return 'Nothing found for ' + (r.from ? 'emails from ' + r.from : '"' + r.q + '"') + ', ' + T() + '.';
+          acts = [{ l: 'Read the first', say: 'read the latest email' }];
+          return 'Found ' + m.list.length + (m.total > 5 ? ' of about ' + m.total : '') + ': ' + m.list.map(function (x, i) { return mailLine(x, i) + ' (' + fmtD(x.t) + ')' + (x.unread ? ' •new' : ''); }).join('; ') + '.'; }); break;
+      case 'mailRead':
+        p = (lastMail.length ? Promise.resolve({ list: lastMail }) : JG.mail('in:inbox category:primary', 1)).then(function (m) { var x = m.list[0]; if (!x) return 'Your inbox is empty, ' + T() + '.';
+          JG.markRead([x.id]).catch(function () {}); lastMail = lastMail.slice(1);
+          acts = [{ l: 'Reply…', say: 'reply to ' + x.from.split(' ')[0].toLowerCase() + ' saying …' }, { l: 'Open in Gmail', u: 'https://mail.google.com/mail/u/0/#inbox/' + x.thread }];
+          S.lastMailFrom = { name: x.from, raw: x.fromRaw, thread: x.thread, subject: x.subject };
+          return 'From ' + x.from + ', ' + fmtD(x.t).toLowerCase() + ': "' + x.subject + '". ' + x.snippet + (x.snippet.length > 150 ? '…' : ''); }); break;
+      case 'mailMark':
+        p = JG.mail('is:unread in:inbox', 50).then(function (m) { return JG.markRead(m.list.map(function (x) { return x.id; })).then(function () { return 'Marked ' + m.list.length + ' emails as read, ' + T() + '.'; }); }); break;
+      case 'email': case 'reply':
+        var body = cap(r.body || '') + (r.body && !/[.!?]$/.test(r.body) ? '.' : '');
+        if (!body) { p = Promise.resolve('What should the email say, ' + T() + '? Try "email ' + r.to + ' saying …".'); break; }
+        var lm = r.intent === 'reply' && S.lastMailFrom && S.lastMailFrom.name.toLowerCase().indexOf(r.to.toLowerCase()) >= 0 ? S.lastMailFrom : null;
+        var c = contact(r.to);
+        p = (/@/.test(r.to) ? Promise.resolve(r.to) : lm ? Promise.resolve((lm.raw.match(/[\w.+-]+@[\w-]+\.[\w.-]+/) || [])[0]) : c && c.email ? Promise.resolve(c.email) : JG.findEmail(r.to)).then(function (addr) {
+          if (!addr) return 'I could not find an email address for ' + cap(r.to) + ' in your mail, ' + T() + '. Say "' + r.to + '\'s email is …" and I will remember it.';
+          var subj = lm ? (/^re:/i.test(lm.subject) ? lm.subject : 'Re: ' + lm.subject) : cap(body.split(' ').slice(0, 7).join(' ').replace(/[.,!?]$/, ''));
+          if (!c && !/@/.test(r.to)) storeContact(cap(r.to), null, addr);
+          pend = { k: 'send', to: addr, subj: subj, body: body + (S.sig ? '\n\n' + S.sig : ''), thread: lm && lm.thread };
+          acts = [{ l: '✓ Send', say: 'yes send it' }, { l: 'Cancel', say: 'cancel' }];
+          return 'Draft to ' + addr + (lm ? ' (reply)' : '') + ': subject "' + subj + '", "' + body + '". Shall I send it, ' + T() + '?';
+        }); break;
+      case 'calQ':
+        var rd = relDay(r.when);
+        p = JG.events(rd[0], rd[1]).then(function (ev) { if (!ev.length) return 'Your calendar is clear ' + rd[2] + ', ' + T() + '.';
+          return 'You have ' + ev.length + ' event' + (ev.length > 1 ? 's' : '') + ' ' + rd[2] + ': ' + ev.map(function (e) { return e.title + (e.allDay ? ' (all day)' : ' at ' + fmtT(e.t)) + (/week/.test(r.when) ? ' ' + fmtD(e.t) : '') + (e.where ? ', ' + e.where : ''); }).join('; ') + '.'; }); break;
+      case 'calendar':
+        p = JG.addEvent(cap(r.text), r.at, !r.hasTime, 60, r.recur).then(function (ev) { acts = [{ l: 'View in Calendar', u: ev.htmlLink }, { l: 'Undo', say: 'delete event ' + ev.id }];
+          return 'Added to your Google Calendar: ' + cap(r.text) + ', ' + (r.hasTime ? when(r.at) : fmtD(r.at)) + '. Google will remind you 30 minutes before.'; }); break;
+      case 'keep': case 'task':
+        var list = r.intent === 'keep' ? (r.title || 'JARVIS notes') : null, title = r.intent === 'keep' ? cap(r.text) : cap(r.text);
+        if (r.intent === 'task') { S.tasks.push({ id: uid(), text: r.text, due: r.due, created: now }); save(); }
+        p = JG.addTask(title, r.intent === 'task' ? r.due : null, list).then(function () { return ack() + ' "' + title + '" added to ' + (list ? 'your Google Tasks list "' + list + '"' : 'Google Tasks' + (r.due ? ', due ' + fmtD(r.due) : '')) + '.'; }); break;
+      case 'listQ':
+        p = JG.tasks(r.list).then(function (ts) { return ts.length ? 'Your ' + r.list.toLowerCase() + ': ' + ts.map(function (t) { return t.title; }).join(', ') + '.' : 'Your ' + r.list.toLowerCase() + ' is empty, ' + T() + '.'; }); break;
+      case 'listTasks':
+        p = JG.tasks(null).then(function (ts) { var loc = S.tasks.filter(function (t) { return !t.done; }).map(function (t) { return t.text.toLowerCase(); }); var all = ts.map(function (t) { return t.title; }).filter(function (t) { return loc.indexOf(t.toLowerCase()) < 0; }).concat(S.tasks.filter(function (t) { return !t.done; }).map(function (t) { return t.text; }));
+          return all.length ? 'Open tasks: ' + all.map(function (t, i) { return (i + 1) + '. ' + t; }).join('; ') + '.' : 'Your list is clear, ' + T() + '.'; }); break;
+    }
+    setLive('Working…'); document.body.classList.add('thinking');
+    p.then(function (out) { return out; }, function (e) {
+      if (e && e.auth) { acts = [{ l: '🔑 Connect Google', g: 1, retry: text }]; return 'I need you to sign in to Google first, ' + T() + '. Tap Connect and I will carry on.'; }
+      return 'Google returned an error, ' + T() + ': ' + (e && e.message || e);
+    }).then(function (out) {
+      document.body.classList.remove('thinking'); setLive('');
+      save(); render(); if (pend && S.convo) relisten = true; say(out, false, false, acts);
+    });
+  }
   function help() {
     return 'At your service, ' + T() + '. Tap the reactor and talk, or type. For example:<br>' +
       '• "Remind me to call mum at 6pm" / "every day at 9pm to journal"<br>• "Add task finish the proposal by Friday", "done proposal"<br>' +
@@ -343,8 +485,18 @@
       else if (pend.k === 'cal' && w) r = { intent: 'calendar', text: pend.text, at: w.date.getTime(), hasTime: w.hasTime };
       else if (pend.k === 'rem' && !w && /^(no|cancel|never ?mind|forget it)/i.test(text)) r = { intent: 'thanks' };
     }
+    if (pend && pend.k === 'send') {
+      var pd = pend; pend = null;
+      if (/^(yes|yeah|yep|sure|send|send it|yes send it|go ahead|do it|ok|okay|confirm|affirmative)\b/i.test(JP.norm(text))) {
+        JG.send(pd.to, pd.subj, pd.body, pd.thread).then(function () { say('Sent to ' + pd.to + ', ' + T() + '.'); }, function (e) { say(e && e.auth ? 'Google sign-in expired. Tap Connect in Settings and try again.' : 'Sending failed: ' + e.message); });
+        return;
+      }
+      if (/^(no|cancel|don't|stop|never ?mind)/i.test(text)) { say('Draft discarded, ' + T() + '.'); return; }
+    }
+    var dm = JP.norm(text).match(/^delete event (\S+)$/); if (dm && window.JG) { JG.delEvent(dm[1]).then(function () { say('Event removed, ' + T() + '.'); }, function (e) { say('Could not remove it: ' + e.message); }); return; }
     pend = null; acts = null;
     if (READ.indexOf(r.intent) < 0) lastSnap = JSON.stringify(Object.assign({}, S, { chat: undefined }));
+    if (G_INT.indexOf(r.intent) >= 0 && S.gcid && window.JG && (JG.ready() || ['greet', 'briefing', 'task', 'listTasks'].indexOf(r.intent) < 0)) { gRun(r, text); return; }
     try { out = act(r, text); } catch (e) { out = 'My apologies, ' + T() + ', something went wrong: ' + e.message; }
     if (r.fuzzy && out) out = '(Heard "' + text + '".) ' + out;
     save(); render();
@@ -604,10 +756,21 @@
       '<li>Tap <b>+</b> and subscribe to this private topic:<div class="topic"><code id="topic">' + S.topic + '</code><button class="chip" id="copy">Copy</button></div></li>' +
       '<li>Tap <b>Send test</b> below. When it arrives, you are done.</li></ol>' +
       '<div class="row2"><button class="btn" id="test">Send test</button><button class="btn ghost" id="pushok">' + (S.pushOn ? 'Turn off' : 'It arrived ✓') + '</button></div><p class="mut small">Status: <span id="pushst">—</span>. Keep the topic secret: anyone who knows it can read your reminder texts. Recurring reminders are queued 3 days ahead, and JARVIS tops them up whenever you open it.</p></div>' +
+      '<div class="card"><h3>Google <b class="' + (window.JG && JG.ready() ? 'ok' : 'warn') + '">' + (S.gmail && window.JG && JG.ready() ? 'CONNECTED' : S.gcid ? 'SIGN IN' : 'NOT SET UP') + '</b></h3>' +
+      '<p class="mut">Real access like Claude\'s connectors: JARVIS reads, searches and sends Gmail, reads and adds Calendar events, and keeps lists in Google Tasks. It all runs on this phone; your login never touches a server.</p>' +
+      (S.gmail ? '<p class="small">Account: <b>' + esc(S.gmail) + '</b></p>' : '') +
+      '<label>Client ID <input id="gcid" placeholder="xxxx.apps.googleusercontent.com" value="' + esc(S.gcid) + '" style="max-width:62%;background:#06111c;border:1px solid var(--line);border-radius:8px;padding:6px 8px"></label>' +
+      '<div class="row2"><button class="btn" id="gcon">' + (S.gmail ? 'Reconnect' : 'Connect Google') + '</button>' + (S.gmail ? '<button class="btn ghost" id="gdis">Disconnect</button>' : '') + '</div>' +
+      '<details class="small mut"><summary>One-time setup (5 min)</summary><ol class="steps"><li>Open <a href="https://console.cloud.google.com/projectcreate" target="_blank" rel="noopener">Google Cloud</a> → create project "JARVIS".</li><li>Enable <a href="https://console.cloud.google.com/apis/library/gmail.googleapis.com" target="_blank" rel="noopener">Gmail API</a>, <a href="https://console.cloud.google.com/apis/library/calendar-json.googleapis.com" target="_blank" rel="noopener">Calendar API</a> and <a href="https://console.cloud.google.com/apis/library/tasks.googleapis.com" target="_blank" rel="noopener">Tasks API</a>.</li><li><a href="https://console.cloud.google.com/auth/overview" target="_blank" rel="noopener">OAuth consent</a>: External, app name JARVIS, add yourself under Audience → Test users.</li><li><a href="https://console.cloud.google.com/auth/clients/create" target="_blank" rel="noopener">Create client</a>: Web application, Authorised JavaScript origin <code>' + location.origin + '</code>.</li><li>Paste the Client ID above and tap Connect. Google will warn "unverified app": tap Continue (it is your own app).</li></ol></details></div>' +
       '<div class="card"><h3>Connected apps</h3><p class="mut">Gmail, WhatsApp, Keep, Calendar, phone, Maps, YouTube and Spotify work through your phone\'s own apps, so there are no logins and nothing to pay. JARVIS prepares the email, message, note or event and you tap send.</p>' +
       '<div class="apps">' + [['Gmail', 'https://mail.google.com/'], ['WhatsApp', 'https://wa.me/'], ['Keep', 'https://keep.google.com/'], ['Calendar', 'https://calendar.google.com/'], ['Maps', 'https://www.google.com/maps'], ['YouTube', 'https://www.youtube.com/']].map(function (a) { return '<a class="chip" href="' + a[1] + '" target="_blank" rel="noopener">' + a[0] + ' ✓</a>'; }).join('') + '</div></div>' +
       '<div class="card"><h3>Contacts <b>' + S.contacts.length + '</b></h3><p class="mut">So "WhatsApp mum" and "call Ushan" go straight to the right person. Stored on this phone only.</p><div class="list">' + S.contacts.map(function (c) { return '<div class="li"><span>' + esc(c.name) + (c.alias && c.alias.length ? ' <small>also "' + esc(c.alias.join('", "')) + '"</small>' : '') + '<small>' + esc([c.phone, c.email].filter(Boolean).join(' · ')) + '</small></span><button class="x" data-delcontact="' + c.id + '">✕</button></div>'; }).join('') + '</div><button class="btn" id="addc">+ Add from phone contacts</button></div>' +
       '<div class="card"><h3>Habit nudge</h3><label>Streak-at-risk alert <select id="nh"><option value="">Off</option>' + [18, 19, 20, 21, 22].map(function (h) { return '<option value="' + h + '"' + (S.nudgeH === h ? ' selected' : '') + '>' + fmtT(new Date(2000, 0, 1, h, 0)) + '</option>'; }).join('') + '</select></label></div>' +
+      '<div class="card"><h3>JARVIS voice <b class="' + (S.neural && kReady ? 'ok' : 'warn') + '">' + (S.neural ? (kReady ? 'NEURAL' : 'LOADING') : 'BASIC') + '</b></h3><p class="mut">A neural British butler voice with an AI filter, generated on your phone (free, works offline). One-time download of about 90 MB, so use Wi-Fi.</p>' +
+      '<label class="sw"><input type="checkbox" id="nv"' + (S.neural ? ' checked' : '') + '> Neural JARVIS voice <small id="kst" class="mut">' + (S.neural ? (kReady ? 'ready ✓' : kPct ? 'downloading ' + kPct + '%' : 'starting…') : '') + '</small></label>' +
+      '<label>Voice <select id="kv">' + [['bm_george', 'George (deep, calm)'], ['bm_fable', 'Fable (crisp)'], ['bm_lewis', 'Lewis (warm)'], ['bm_daniel', 'Daniel (light)']].map(function (o) { return '<option value="' + o[0] + '"' + (S.kvoice === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
+      '<label class="sw"><input type="checkbox" id="fx"' + (S.fx ? ' checked' : '') + '> AI comms filter</label>' +
+      '<label>Pace <input type="range" id="ks" min="0.85" max="1.25" step="0.05" value="' + S.kspeed + '"></label></div>' +
       '<div class="card"><h3>Voice</h3><label>My accent <select id="lg">' + [['en-GB', 'English (UK)'], ['en-IN', 'English (India/Sri Lanka)'], ['en-US', 'English (US)']].map(function (o) { return '<option value="' + o[0] + '"' + (S.lang === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label><label class="sw"><input type="checkbox" id="cv"' + (S.convo ? ' checked' : '') + '> Listen again when JARVIS asks a question</label><label class="sw"><input type="checkbox" id="vo"' + (S.voice ? ' checked' : '') + '> JARVIS speaks replies</label>' +
       '<label>Voice <select id="vn"><option value="">Auto (British)</option>' + vs.map(function (v) { return '<option' + (v.name === S.voiceName ? ' selected' : '') + '>' + esc(v.name) + '</option>'; }).join('') + '</select></label>' +
       '<label>Speed <input type="range" id="vr" min="0.7" max="1.4" step="0.05" value="' + S.rate + '"></label><button class="btn ghost" id="vt">Test voice</button></div>' +
@@ -615,11 +778,12 @@
       '<label>Water goal (glasses) <input type="number" id="wg" min="1" max="20" value="' + S.waterGoal + '"></label><label>Weekly budget (Rs, 0 = none) <input type="number" id="bg" min="0" step="500" value="' + (S.budget || 0) + '"></label>' +
       '<label>Notifications while open <button class="chip" id="np">' + (window.Notification ? Notification.permission : 'n/a') + '</button></label></div>' +
       '<div class="card"><h3>Backup</h3><p class="mut">Everything is stored only on this phone. Export a backup now and then.</p><div class="row2"><button class="btn" id="exp">Export</button><label class="btn ghost">Import<input type="file" id="imp" accept=".json,application/json" hidden></label></div>' +
-      '<button class="btn danger" id="wipe">Erase all data</button></div><p class="mut small c">JARVIS v3 · free · no AI fees · works offline</p></section>';
+      '<button class="btn danger" id="wipe">Erase all data</button></div><p class="mut small c">JARVIS v4 · free · no AI fees · works offline</p></section>';
   }
 
   function doAct(key) {
     var p = key.split(':'), m = S.chat[+p[0]], a = m && m.a && m.a[+p[1]]; if (!a) return;
+    if (a.g) { gConnect(false).then(function (em) { toast('Connected ' + em); if (a.retry) handle(a.retry); }, function (e) { toast(e.message); }); return; }
     if (a.say && a.say.indexOf('…') >= 0) { var inp = $('#inp'); if (inp) { inp.value = a.say.split('…')[0]; inp.focus(); } return; }
     if (a.say) return handle(a.say);
     if (a.share) { shareNote(a.share.split('\n')[0], a.share.split('\n').slice(1).join('\n')).then(function (ok) { if (!ok) { navigator.clipboard && navigator.clipboard.writeText(a.share.split('\n').slice(1).join('\n')); window.open('https://keep.google.com/', '_blank', 'noopener'); toast('Copied. Paste it into a new Keep note.'); } }); return; }
@@ -662,13 +826,15 @@
     app.addEventListener('click', function (e) {
       var b = e.target.closest('button,[data-say]'); if (!b) return;
       var ds = b.dataset;
-      if (b.id === 'mic') return listen();
+      if (b.id === 'mic') { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); } catch (er) {} return listen(); }
       if (ds.say) { if (view !== 'talk') location.hash = '#talk'; setTimeout(function () { handle(ds.say); }, 30); return; }
       if (ds.pray) { var d = dkey(); S.pray[d] = S.pray[d] || {}; S.pray[d][ds.pray] = S.pray[d][ds.pray] ? 0 : 1; }
       else if (ds.habit) { setHabit(ds.habit, !habitDoneOn(ds.habit, dkey())); }
       else if (ds.delhabit) { var hh = S.habits.find(function (x) { return x.id === ds.delhabit; }); if (!hh || !confirm('Stop tracking ' + hh.name + '? Its history is kept.')) return; S.habits = S.habits.filter(function (x) { return x !== hh; }); S.rems = S.rems.filter(function (q) { return q.habit !== hh.id; }); syncPush(); }
       else if (ds.act) { doAct(ds.act); return; }
       else if (ds.delcontact) { S.contacts = S.contacts.filter(function (x) { return x.id !== ds.delcontact; }); }
+      else if (b.id === 'gcon') { var gi = $('#gcid'); if (gi) { S.gcid = gi.value.trim(); save(); } gConnect(!!S.gmail).then(function (em) { toast('Connected ' + em); render(); say('Google connected, ' + T() + '. Try "check my email" or "what\'s on my calendar today".'); }, function (e) { toast(e.message); }); return; }
+      else if (b.id === 'gdis') { JG.disconnect(); S.gmail = ''; }
       else if (b.id === 'addc') { pickContact(null).then(function (c) { if (c) { toast('Saved ' + c.name); render(); } }); return; }
       else if (ds.water) { S.water[dkey()] = (S.water[dkey()] || 0) + 1; }
       else if (ds.unrem) { var r = S.rems.find(function (x) { return x.id === ds.unrem; }); if (r) r.off = true; syncPush(); }
@@ -681,7 +847,7 @@
       else if (b.id === 'copy') { navigator.clipboard && navigator.clipboard.writeText(S.topic).then(function () { toast('Topic copied'); }); return; }
       else if (b.id === 'test') { ntfy('', { method: 'POST', body: 'Systems online. I will alert you here, ' + S.title + '.', headers: { Title: 'JARVIS', Tags: 'robot', Priority: '4' } }).then(function () { toast('Test sent — check the ntfy app'); }, function () { toast('Could not reach ntfy.sh — are you online?'); }); return; }
       else if (b.id === 'pushok') { S.pushOn = !S.pushOn; if (S.pushOn) { S.sent = {}; setTimeout(syncPush, 50); } else { Object.keys(S.sent).forEach(function (k) { ntfy('/' + k, { method: 'DELETE' }).catch(function () {}); }); S.sent = {}; } }
-      else if (b.id === 'vt') { var was = S.voice; S.voice = true; speak('Good evening, ' + S.title + '. All systems are operational.'); S.voice = was; return; }
+      else if (b.id === 'vt') { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); actx.resume(); var was = S.voice; S.voice = true; speak('Good evening, ' + S.title + '. All systems are operational.'); S.voice = was; return; }
       else if (b.id === 'np') { if (window.Notification) Notification.requestPermission().then(render); return; }
       else if (b.id === 'exp') { var a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([JSON.stringify(S, null, 1)], { type: 'application/json' })); a.download = 'jarvis-backup-' + dkey() + '.json'; a.click(); return; }
       else if (b.id === 'wipe') { if (confirm('Erase ALL JARVIS data on this phone? This cannot be undone.') && confirm('Really erase everything?')) { localStorage.removeItem(KEY); location.reload(); } return; }
@@ -691,6 +857,10 @@
     app.addEventListener('change', function (e) {
       var id = e.target.id, v = e.target.value;
       if (id === 'vo') S.voice = e.target.checked; else if (id === 'vn') S.voiceName = v; else if (id === 'vr') S.rate = +v;
+      else if (id === 'gcid') S.gcid = v.trim();
+      else if (id === 'nv') { S.neural = e.target.checked; if (S.neural) kInit(); save(); render(); return; }
+      else if (id === 'kv') { S.kvoice = v; save(); speak('Good evening, ' + T() + '. All systems are operational.'); return; }
+      else if (id === 'fx') S.fx = e.target.checked; else if (id === 'ks') S.kspeed = +v;
       else if (id === 'lg') S.lang = v; else if (id === 'cv') S.convo = e.target.checked; else if (id === 'nh') { S.nudgeH = v === '' ? null : +v; syncPush(); }
       else if (id === 'ti') S.title = v; else if (id === 'wg') S.waterGoal = Math.max(1, +v || 8); else if (id === 'bg') S.budget = Math.max(0, +v || 0);
       else if (id === 'imp') {
@@ -711,6 +881,7 @@
   load();
   if (synth) { loadVoices(); synth.onvoiceschanged = function () { loadVoices(); if (view === 'settings') render(); }; }
   applyFreezes(); save();
+  if (S.neural) kInit();
   window.addEventListener('hashchange', go);
   go();
   if (!S.onboard) { S.onboard = true; S.chat = []; say('Hello. I am JARVIS, your personal assistant. I will keep your reminders, tasks, habits, prayers, sleep, mood, spending, journal and goals. Everything stays on this phone and costs nothing. Tap the reactor and speak, or type below. First, set up phone alerts in Settings so my reminders reach you when I am closed. Say "help" any time.'); }

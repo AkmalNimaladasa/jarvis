@@ -26,7 +26,9 @@ const cases = [
   ['new habit meditate every day at 7am', 'addHabit'], ['track reading', 'addHabit'], ['my streaks', 'streak'], ['delete habit gym', 'delHabit'],
   ['hello can you hear me', 'hear'], ['can you send messages for me', 'can'], ['are you there', 'hear'], ['how are you jarvis', 'small'],
   ['hello jarvis remind me to drink water at 3pm', 'reminder'], ['can you remind me to call mum at 6pm', 'reminder'], ['can you set alarms', 'can'],
-  ['could you whatsapp mum saying I am home', 'whatsapp'], ['do you track habits', 'can'], ['hey there', 'greet'], ['good night', 'small'],
+  ['could you whatsapp mum saying I am home', 'whatsapp'], ['do you track habits', 'can'], ['hey there', 'greet'], ['hello', 'greet'], ['good night', 'small'],
+  ['reply to ushan saying sounds good', 'reply'], ['any emails from sahan', 'mailQ'], ['search my email for invoice', 'mailQ'], ['read the latest email', 'mailRead'],
+  ["what's on my calendar tomorrow", 'calQ'], ['what do i have today', 'calQ'], ['am i free on friday', 'calQ'], ["what's on my shopping list", 'listQ'], ['mark all as read', 'mailMark'],
   ['remnid me to stretch in 10 minutes', 'reminder'], ['prayed fudger and asar', 'pray'], ['what time is it', 'time'], ["what's on my list", 'listTasks'], ['call the bank tomorrow at 10', 'reminder'], ['blah blah', 'unknown'], ['what can you do', 'help'],
 ];
 let fail = 0;

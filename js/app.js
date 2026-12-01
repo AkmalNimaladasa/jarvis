@@ -47,7 +47,7 @@
   var kw = null, kReady = false, kPct = 0, kQueue = [], kPlaying = false, kGen = 0, kId = 0, kSrc = null, kCb = {};
   function kInit() {
     if (kw || !window.Worker) return;
-    try { kw = new Worker('js/tts-worker.js?v=5', { type: 'module' }); } catch (e) { kw = null; return; }
+    try { kw = new Worker('js/tts-worker.js?v=6', { type: 'module' }); } catch (e) { kw = null; return; }
     kw.onmessage = function (e) {
       var d = e.data;
       if (d.type === 'progress') { kPct = d.pct; var el = $('#kst'); if (el) el.textContent = 'downloading ' + kPct + '%'; }
@@ -850,13 +850,18 @@
       '<li>Tap <b>Send test</b> below. When it arrives, you are done.</li></ol>' +
       '<div class="row2"><button class="btn" id="test">Send test</button><button class="btn ghost" id="pushok">' + (S.pushOn ? 'Turn off' : 'It arrived ✓') + '</button></div><p class="mut small">Status: <span id="pushst">—</span>. Keep the topic secret: anyone who knows it can read your reminder texts. Recurring reminders are queued 3 days ahead, and JARVIS tops them up whenever you open it.</p></div>' +
       '<div class="card"><h3>AI brain <b class="' + (S.ai.key ? 'ok' : 'warn') + '">' + (S.ai.key ? 'ON' : 'OFF') + '</b></h3><p class="mut">Lets JARVIS understand anything you say and chat like a chatbot (questions, advice, writing, planning), while still setting your reminders, habits, emails and events. It uses your own free Google Gemini key, called straight from this phone.</p>' +
-      '<label>Provider <select id="aip"><option value="gemini"' + (S.ai.provider !== 'openai' ? ' selected' : '') + '>Google Gemini (free)</option><option value="openai"' + (S.ai.provider === 'openai' ? ' selected' : '') + '>OpenAI-compatible (Groq, OpenRouter…)</option></select></label>' +
+      '<label>Provider <select id="aip">' + [['groq', 'Groq (free, fastest)'], ['gemini', 'Google Gemini (free)'], ['openrouter', 'OpenRouter (free models)'], ['cerebras', 'Cerebras (free)'], ['mistral', 'Mistral (free tier)'], ['openai', 'Other OpenAI-compatible']].map(function (o) { return '<option value="' + o[0] + '"' + ((S.ai.provider || 'gemini') === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label>' +
       '<label>API key <input id="aik" type="password" autocomplete="off" placeholder="paste key" value="' + esc(S.ai.key) + '" style="max-width:62%;background:#06111c;border:1px solid var(--line);border-radius:8px;padding:6px 8px"></label>' +
       (S.ai.provider === 'openai' ? '<label>Base URL <input id="aib" placeholder="https://api.groq.com/openai/v1" value="' + esc(S.ai.base) + '" style="max-width:62%;background:#06111c;border:1px solid var(--line);border-radius:8px;padding:6px 8px"></label>' : '') +
-      '<label>Model <input id="aim" placeholder="' + (S.ai.provider === 'openai' ? 'llama-3.3-70b-versatile' : 'auto (Flash-Lite)') + '" value="' + esc(S.ai.model) + '" style="max-width:62%;background:#06111c;border:1px solid var(--line);border-radius:8px;padding:6px 8px"></label>' +
+      '<label>Model <input id="aim" placeholder="' + (S.ai.provider === 'gemini' || !S.ai.provider ? 'auto (Flash-Lite)' : 'auto (' + ((JA.PRESET[S.ai.provider] || {}).model || 'model id') + ')') + '" value="' + esc(S.ai.model) + '" style="max-width:62%;background:#06111c;border:1px solid var(--line);border-radius:8px;padding:6px 8px"></label>' +
       '<label>Use AI for <select id="aimo"><option value="smart"' + (S.ai.mode !== 'always' ? ' selected' : '') + '>Anything unclear (saves quota)</option><option value="always"' + (S.ai.mode === 'always' ? ' selected' : '') + '>Everything</option></select></label>' +
       '<button class="btn ghost" id="ait">Test AI</button>' +
-      '<details class="small mut"><summary>Get a free Gemini key (1 min)</summary><ol class="steps"><li>Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> and sign in.</li><li>Tap <b>Create API key</b>, copy it, and paste it above.</li><li>Free tier, no card needed. Google may use free-tier prompts to improve its models, so don\'t say anything you would not want stored.</li></ol></details>' +
+      '<details class="small mut"><summary>Get a free key (1 min)</summary><ul class="steps">' +
+      '<li><b>Groq</b> (recommended): <a href="https://console.groq.com/keys" target="_blank" rel="noopener">console.groq.com/keys</a> → Create API Key. Free, no card, about 1,000 requests/day, very fast, and does not keep your chats by default.</li>' +
+      '<li><b>Gemini</b>: <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a>. Free, but Google may use free-tier chats to train.</li>' +
+      '<li><b>OpenRouter</b>: <a href="https://openrouter.ai/keys" target="_blank" rel="noopener">openrouter.ai/keys</a>. Free ":free" models, around 50 requests/day.</li>' +
+      '<li><b>Cerebras</b>: <a href="https://cloud.cerebras.ai/" target="_blank" rel="noopener">cloud.cerebras.ai</a> → API Keys. <b>Mistral</b>: <a href="https://console.mistral.ai/api-keys" target="_blank" rel="noopener">console.mistral.ai</a> (free Experiment plan, needs phone verification).</li>' +
+      '<li>Pick the provider above, paste the key, then tap Test AI.</li></ul></details>' +
       (S.facts.length ? '<p class="small mut">Things I remember about you: ' + S.facts.length + ' <button class="chip" id="aifx">Forget all</button></p>' : '') + '</div>' +
       '<div class="card"><h3>Google <b class="' + (window.JG && JG.ready() ? 'ok' : 'warn') + '">' + (S.gmail && window.JG && JG.ready() ? 'CONNECTED' : S.gcid ? 'SIGN IN' : 'NOT SET UP') + '</b></h3>' +
       '<p class="mut">Real access like Claude\'s connectors: JARVIS reads, searches and sends Gmail, reads and adds Calendar events, and keeps lists in Google Tasks. It all runs on this phone; your login never touches a server.</p>' +
@@ -880,7 +885,7 @@
       '<label>Water goal (glasses) <input type="number" id="wg" min="1" max="20" value="' + S.waterGoal + '"></label><label>Weekly budget (Rs, 0 = none) <input type="number" id="bg" min="0" step="500" value="' + (S.budget || 0) + '"></label>' +
       '<label>Notifications while open <button class="chip" id="np">' + (window.Notification ? Notification.permission : 'n/a') + '</button></label></div>' +
       '<div class="card"><h3>Backup</h3><p class="mut">Everything is stored only on this phone. Export a backup now and then.</p><div class="row2"><button class="btn" id="exp">Export</button><label class="btn ghost">Import<input type="file" id="imp" accept=".json,application/json" hidden></label></div>' +
-      '<button class="btn danger" id="wipe">Erase all data</button></div><p class="mut small c">JARVIS v5 · free · no AI fees · works offline</p></section>';
+      '<button class="btn danger" id="wipe">Erase all data</button></div><p class="mut small c">JARVIS v6 · free · no AI fees · works offline</p></section>';
   }
 
   function doAct(key) {
@@ -963,7 +968,7 @@
       if (id === 'vo') S.voice = e.target.checked; else if (id === 'vn') S.voiceName = v; else if (id === 'vr') S.rate = +v;
       else if (id === 'gcid') S.gcid = v.trim();
       else if (id === 'aik') S.ai.key = v.trim(); else if (id === 'aim') S.ai.model = v.trim(); else if (id === 'aib') S.ai.base = v.trim(); else if (id === 'aimo') S.ai.mode = v;
-      else if (id === 'aip') { S.ai.provider = v; save(); render(); return; }
+      else if (id === 'aip') { if (S.ai.provider !== v) { S.ai.key = ''; S.ai.model = ''; S.ai.base = ''; } S.ai.provider = v; save(); render(); return; }
       else if (id === 'nv') { S.neural = e.target.checked; if (S.neural) kInit(); save(); render(); return; }
       else if (id === 'kv') { S.kvoice = v; save(); speak('Good evening, ' + T() + '. All systems are operational.'); return; }
       else if (id === 'fx') S.fx = e.target.checked; else if (id === 'ks') S.kspeed = +v;

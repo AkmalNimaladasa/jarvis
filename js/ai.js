@@ -69,16 +69,37 @@
     }
     return attempt();
   }
+  var PRESET = {
+    groq: { base: 'https://api.groq.com/openai/v1', model: 'openai/gpt-oss-120b', alt: ['openai/gpt-oss-20b', 'qwen/qwen3.8-27b'] },
+    openrouter: { base: 'https://openrouter.ai/api/v1', model: 'google/gemma-4-31b-it:free', alt: ['nvidia/nemotron-3.5-lightning:free', 'google/gemma-4-26b-a4b-it:free'] },
+    cerebras: { base: 'https://api.cerebras.ai/v1', model: 'gpt-oss-120b', alt: [] },
+    mistral: { base: 'https://api.mistral.ai/v1', model: 'mistral-small-latest', alt: [] },
+    openai: { base: '', model: '', alt: [] }
+  };
   function callOpenAI(cfg, sys, msgs, json) {
-    var base = (cfg.base || 'https://api.groq.com/openai/v1').replace(/\/$/, '');
-    var body = { model: cfg.model || 'llama-3.3-70b-versatile', temperature: 0.4, max_tokens: 700, messages: [{ role: 'system', content: sys }].concat(msgs) };
-    if (json) body.response_format = { type: 'json_object' };
-    return fetch(base + '/chat/completions', { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.key }, body: JSON.stringify(body) })
-      .then(function (r) { if (!r.ok) return r.json().catch(function () { return {}; }).then(function (j) { var e = new Error((j.error && j.error.message) || ('AI error ' + r.status)); e.status = r.status; throw e; }); return r.json(); })
-      .then(function (j) { cfg.used = body.model; return j.choices[0].message.content; });
+    var pr = PRESET[cfg.provider] || PRESET.openai;
+    var base = (cfg.base || pr.base || 'https://api.groq.com/openai/v1').replace(/\/$/, '');
+    var models = [cfg.model || pr.model || 'openai/gpt-oss-120b'].concat(cfg.model ? [] : pr.alt), i = 0, useJson = json;
+    function attempt() {
+      var body = { model: models[i], temperature: 0.4, max_tokens: 900, messages: [{ role: 'system', content: sys }].concat(msgs) };
+      if (useJson) body.response_format = { type: 'json_object' };
+      if (/gpt-oss/.test(body.model)) body.reasoning_effort = 'low';
+      var h = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.key };
+      if (cfg.provider === 'openrouter') { h['HTTP-Referer'] = location.origin; h['X-Title'] = 'JARVIS'; }
+      return fetch(base + '/chat/completions', { method: 'POST', headers: h, body: JSON.stringify(body) }).then(function (r) {
+        if (r.ok) return r.json().then(function (j) { var c = j.choices && j.choices[0] && j.choices[0].message && j.choices[0].message.content; if (!c) throw new Error('The AI returned nothing'); cfg.used = body.model; return c; });
+        return r.json().catch(function () { return {}; }).then(function (j) {
+          var msg = (j.error && (j.error.message || j.error)) || ('AI error ' + r.status); msg = String(msg);
+          if (r.status === 400 && useJson && /response_format|json/i.test(msg)) { useJson = false; return attempt(); }
+          if ((r.status === 404 || r.status === 429 || r.status === 503 || /decommission|not found|does not exist/i.test(msg)) && i < models.length - 1) { i++; return attempt(); }
+          var e = new Error(msg); e.status = r.status; throw e;
+        });
+      });
+    }
+    return attempt();
   }
   function call(cfg, sys, msgs, json) {
-    var p = cfg.provider === 'openai' ? callOpenAI(cfg, sys, msgs, json) : callGemini(cfg, sys, msgs, json);
+    var p = cfg.provider && cfg.provider !== 'gemini' ? callOpenAI(cfg, sys, msgs, json) : callGemini(cfg, sys, msgs, json);
     return Promise.race([p, new Promise(function (_, rej) { setTimeout(function () { rej(new Error('The AI took too long to answer.')); }, 20000); })]);
   }
 
@@ -96,5 +117,5 @@
     var sys = 'You are J.A.R.V.I.S., a concise, dry-witted British AI butler. Address the user as "' + ctx.title + '". Answer the user\'s request using ONLY the data provided. Your answer is spoken aloud: 1-4 short sentences, no markdown, no emojis.';
     return call(cfg, sys, [{ role: 'user', content: 'Request: ' + text + '\n\nData:\n' + data }], false).then(function (t) { return String(t).trim(); });
   }
-  window.JA = { ask: ask, answer: answer };
+  window.JA = { ask: ask, answer: answer, PRESET: PRESET };
 })();

@@ -6,12 +6,54 @@
   var NW = '(\\d+(?:\\.\\d+)?|an?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|fifteen|twenty|thirty|forty five|forty|half|couple|few)';
 
   function num(s) { if (s == null) return NaN; s = String(s).trim(); return s in NUM ? NUM[s] : parseFloat(s); }
+  var NW12 = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12 };
+  var NWRE = '(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|\\d{1,2})';
+  function hn(x) { return x in NW12 ? NW12[x] : +x; }
+
+  /* Clean up speech-recognition output so commands parse: fixes common mishearings, spoken times, filler. */
+  function norm(raw) {
+    var s = ' ' + raw.toLowerCase().replace(/[’']/g, "'").replace(/[!?]+/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+    var R = function (a, b) { s = s.replace(a, b); };
+    R(/ (hey |ok |okay |hi |yo )?(jarvis|jervis|javis|jarves|jarvi|travis|charvis|jarvis's)[,.]? /, ' ');
+    R(/ (um+|uh+|erm|like,|so,|okay so|right so) /g, ' ');
+    R(/ a\.? ?m\.? /g, ' am '); R(/ p\.? ?m\.? /g, ' pm ');
+    R(/ o'? ?clock /g, ' ');
+    R(new RegExp(' half past ' + NWRE + ' ', 'g'), function (_, h) { return ' ' + hn(h) + ':30 '; });
+    R(new RegExp(' quarter past ' + NWRE + ' ', 'g'), function (_, h) { return ' ' + hn(h) + ':15 '; });
+    R(new RegExp(' quarter to ' + NWRE + ' ', 'g'), function (_, h) { var x = hn(h) - 1; return ' ' + (x || 12) + ':45 '; });
+    R(new RegExp(' ' + NWRE + ' (fifteen|thirty|forty five|forty-five|fourty five|forty|fifty|twenty|ten|five|o five|oh five) (?=am |pm |in the |tonight|tomorrow|today|every|on |$)', 'g'), function (_, h, mm) { var M = { fifteen: 15, thirty: 30, 'forty five': 45, 'forty-five': 45, 'fourty five': 45, forty: 40, fifty: 50, twenty: 20, ten: 10, five: 5, 'o five': 5, 'oh five': 5 }[mm]; return ' ' + hn(h) + ':' + (M < 10 ? '0' : '') + M + ' '; });
+    R(/ (\d{1,2})(\d{2}) ?(am|pm) /g, ' $1:$2 $3 ');
+    R(/ (\d{1,2}) (\d{2}) ?(am|pm) /g, ' $1:$2 $3 ');
+    R(new RegExp(' ' + NWRE + ' ?(am|pm) ', 'g'), function (_, h, ap) { return ' ' + hn(h) + ap + ' '; });
+    R(new RegExp(' (at|by|till|until) (one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve) ', 'g'), function (_, p, h) { return ' ' + p + ' ' + NW12[h] + ' '; });
+    // reminder mishearings / synonyms
+    R(/^ (remained|remine|remind be|remind mi|remand|reminder|remember) me /, ' remind me ');
+    R(/^ (remember to|don't forget to|do not forget to|tell me to|make sure i|nudge me to|alert me to|notify me to|ping me to) /, ' remind me to ');
+    R(/^ (set|put) (a |an )?reminder (to|for|about) /, ' remind me to ');
+    R(/^ (set|put) (a |an )?reminder /, ' remind me ');
+    R(/^ (set|make) (a |an |my )?(alarm|alarms) /, ' alarm '); R(/^ (an |a )?alarm (for|at) /, ' alarm at ');
+    R(/^ (alarm|wake me up|wake me) (for|at) (?=\d)/, ' $1 at ');
+    // prayers (common ASR spellings)
+    R(/ (fudger|fudge|fajar|fajir|fagr|fazr|fajur|sub[ah]+|subuh) /g, ' fajr '); R(/ (zuhr|zohar|zohr|dhuhar|duhr|luhar|lohar|zuhur) /g, ' dhuhr ');
+    R(/ (asar|asir|azar|asur) /g, ' asr '); R(/ (magrib|maghreb|magreb|mughrib|mugrib|maghrip) /g, ' maghrib '); R(/ (esha|eesha|ishaa|isha's) /g, ' isha ');
+    R(/ ([a-z0-9._]+) at ([a-z0-9-]+) dot (com|net|org|lk|io|ai|co|edu)( dot [a-z]{2})? /g, function (_, u, d, t, t2) { return ' ' + u + '@' + d + '.' + t + (t2 ? '.' + t2.slice(5) : '') + ' '; });
+    R(/ (whats app|what's app|whatsup|what's up message) /g, ' whatsapp '); R(/ e mail(s?) /g, ' email$1 ');
+    return s.replace(/\s+/g, ' ').trim();
+  }
+
+  var VERBS = ['remind', 'alarm', 'add', 'spent', 'slept', 'journal', 'done', 'cancel', 'delete', 'briefing', 'task', 'habit', 'email', 'whatsapp', 'call', 'snooze', 'schedule', 'review', 'goal', 'prayed', 'finished', 'completed', 'calendar', 'message'];
+  function lev(a, b) { var d = [], i, j; for (i = 0; i <= a.length; i++) d[i] = [i]; for (j = 1; j <= b.length; j++) d[0][j] = j; for (i = 1; i <= a.length; i++) for (j = 1; j <= b.length; j++) { d[i][j] = Math.min(d[i - 1][j] + 1, d[i][j - 1] + 1, d[i - 1][j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); if (i > 1 && j > 1 && a[i - 1] === b[j - 2] && a[i - 2] === b[j - 1]) d[i][j] = Math.min(d[i][j], d[i - 2][j - 2] + 1); } return d[a.length][b.length]; }
+  function fuzzyFix(s) {
+    var w = s.split(' '), f = w[0]; if (f.length < 4 || VERBS.indexOf(f) >= 0) return null;
+    var best = null, bd = 9; VERBS.forEach(function (v) { var d = lev(f, v); if (d < bd) { bd = d; best = v; } });
+    return bd <= (f.length > 6 ? 2 : 1) ? [best].concat(w.slice(1)).join(' ') : null;
+  }
   function clean(s) { return s.replace(/\s+/g, ' ').replace(/^[\s,.;:-]+|[\s,.;:-]+$/g, '').replace(/ (by|on|at|before|for|from)$/, '').trim(); }
   function at(d, h, m) { var x = new Date(d); x.setHours(h, m || 0, 0, 0); return x; }
   function addDays(d, n) { var x = new Date(d); x.setDate(x.getDate() + n); return x; }
 
   /* Extract a time/date (+ recurrence) from text. Returns {date, recur, rest, hasTime} or null. */
-  function parseWhen(text, now) {
+  function parseWhen(text, now, opts) {
     now = now || new Date();
     var t = ' ' + text.toLowerCase() + ' ', m, date = null, h = null, mi = 0, day = null, recur = null, rel = false;
     function cut(re) { t = t.replace(re, ' '); }
@@ -45,7 +87,7 @@
       h = +m[1]; mi = m[2] ? +m[2] : 0; var ap = m[3] ? m[3][0] : null;
       if (h <= 24 && mi < 60) {
         if (ap === 'p' && h < 12) h += 12; if (ap === 'a' && h === 12) h = 0;
-        if (!ap && h >= 1 && h <= 6) h += 12; // "at 5" -> 5pm
+        if (!ap && h >= 1 && h <= 6 && !(opts && opts.am)) h += 12; // "at 5" -> 5pm
         cut(m[0]);
       } else h = null;
     }
@@ -108,14 +150,30 @@
   /* Main intent parser. Returns {intent, ...}. */
   function parse(raw, now) {
     now = now || new Date();
-    var s = raw.toLowerCase().replace(/[’']/g, "'").replace(/[!?]+/g, ' ').trim();
-    s = s.replace(/^(hey |ok |okay |hi )?jarvis[, ]*/, '').replace(/^(please|can you|could you|would you|i want you to|i'd like you to)\s+/, '').replace(/ please$/, '').trim();
+    var s = norm(raw);
+    s = s.replace(/^(please|can you|could you|would you|will you|i want you to|i'd like you to|i need you to|go ahead and|quickly|just|jarvis)\s+/, '').replace(/^(please|just)\s+/, '').replace(/ (please|thanks|thank you|for me|jarvis)$/, '').trim();
+    var r = parse1(s, raw, now);
+    if (r.intent === 'unknown' || r.guessed) { var f = fuzzyFix(s); if (f) { var r2 = parse1(f, f, now); if (r2.intent !== 'unknown') { r2.fuzzy = true; return r2; } } }
+    return r;
+  }
+
+  function splitMsg(rest) {
+    rest = rest.replace(/ on whatsapp\b/, '').replace(/^(to|my) /, '').trim();
+    var k = rest.match(/^(.+?)(?: and)? (?:saying|that says|that|to say|telling (?:him|her|them)|asking|about|regarding|subject|:)\s*(.*)$/);
+    if (k) return { to: k[1].replace(/^my /, ''), body: k[2] };
+    var w = rest.split(' '); return { to: w[0], body: w.slice(1).join(' ') };
+  }
+
+  function parse1(s, raw, now) {
     var m;
     if (!s) return { intent: 'greet' };
+    if (/^(stop|dismiss|turn off|shut up|silence|enough|ok i'm up|i'm up|i am up|alarm off)( the| that)?( alarm| it)?$/.test(s)) return { intent: 'stopAlarm' };
+    if ((m = s.match(new RegExp('^snooze(?: it| that| the alarm| reminder)?(?: for)?(?: ' + NW + ' ?(min|minutes?|mins?|hours?|hrs?))?$')))) return { intent: 'snooze', mins: m[1] ? num(m[1]) * (/^h/.test(m[2]) ? 60 : 1) : 10 };
+    if (/^(undo|undo that|cancel that|scratch that|never ?mind|forget (it|that)|delete that|remove that|that's wrong|wrong)$/.test(s)) return { intent: 'undo' };
 
     if (/^(hi|hello|hey|yo|salaam|assalamu ?alaikum|good (morning|afternoon|evening)|wake up|are you there)\b/.test(s) && s.split(' ').length <= 4) return { intent: 'greet' };
     if (/^(thanks|thank you|cheers|nice|great job|good job|well done)\b/.test(s)) return { intent: 'thanks' };
-    if (/\b(who are you|what are you|your name|what can you do|help|commands)\b/.test(s)) return { intent: 'help' };
+    if (/^(who are you|what are you|what's your name|what can you do|help|help me|commands|what can i say|how do i use (you|this))$/.test(s)) return { intent: 'help' };
     if (/^(what('s| is) the )?(time|date|day)( is it)?( now| today)?$|^what time is it/.test(s)) return { intent: 'time' };
 
     // cancel / delete reminder
@@ -123,14 +181,39 @@
     if (/^(list |show |what are )?(my |all )?(reminders|alarms)$|what reminders/.test(s)) return { intent: 'listRems' };
 
     // reminders
-    if ((m = s.match(/^(?:remind me|reminder|set (?:a )?reminder|set an alarm|alarm|wake me up|don't let me forget|ping me)(?: (?:to|about|that|for)\b)?\s*(.*)$/))) {
-      var w = parseWhen(m[1] || '', now), txt;
-      if (/^wake me/.test(s)) txt = 'Wake up';
+    if ((m = s.match(/^(?:remind me|reminder|set (?:a )?reminder|set an alarm|alarm|wake me up|wake me|don't let me forget|ping me)(?: (?:to|about|that|for)\b)?\s*(.*)$/))) {
+      var isAlarm = /^(alarm|set an alarm|wake me)/.test(s);
+      var w = parseWhen(m[1] || '', now, { am: isAlarm }), txt;
+      if (/^wake me/.test(s)) txt = 'Wake up'; else if (isAlarm && w && !w.rest) txt = 'Alarm';
       txt = txt || (w ? w.rest : clean(m[1] || ''));
       txt = txt.replace(/^(to|about|that) /, '');
-      if (!w) return { intent: 'remNoTime', text: txt };
-      return { intent: 'reminder', text: txt || 'Reminder', at: w.date.getTime(), recur: w.recur };
+      if (!w) return { intent: 'remNoTime', text: txt, alarm: isAlarm };
+      return { intent: 'reminder', text: txt || 'Reminder', at: w.date.getTime(), recur: w.recur, alarm: isAlarm };
     }
+
+    // ---- connectors ----
+    if ((m = s.match(/^(?:save|add|store|update) (?:contact |the number |number )?(?:for )?(.+?)(?:'s)? (?:number|phone|mobile|contact)?(?: is| as| to|:)? ?(\+?\d[\d -]{7,})$/)) || (m = s.match(/^(.+?)'s (?:number|phone|mobile)(?: number)? is (\+?\d[\d -]{7,})$/))) return { intent: 'contact', name: clean(m[1].replace(/^(my|contact) /, '')), phone: m[2].replace(/[ -]/g, '') };
+    if ((m = s.match(/^(?:save |add )?(.+?)(?:'s)? email(?: address)?(?: is| as|:)? ?(\S+@\S+\.\w+)$/))) return { intent: 'contact', name: clean(m[1].replace(/^(my|contact) /, '')), email: m[2] };
+    if (/^(my )?contacts$|^(list|show) (my )?contacts$/.test(s)) return { intent: 'listContacts' };
+    if (/^(?:check|read|open|show|any|do i have|what's in|whats in|go to|launch)\b.*\b(?:emails?|gmail|inbox|mail)\b|^(?:new |unread )?(?:emails?|mail|inbox|gmail)$/.test(s) && !/^(?:check|read|open|show) (?:the )?(?:email|mail) (?:to|from) /.test(s)) return { intent: 'checkMail' };
+    if ((m = s.match(/^(?:send (?:an |a )?(?:email|mail|e-mail)|email|mail|e-mail|write (?:an |a )?(?:email|mail)|draft (?:an |a )?(?:email|mail)|compose (?:an |a )?(?:email|mail))(?: to)? (.+)$/))) { var e1 = splitMsg(m[1]); return { intent: 'email', to: e1.to, body: e1.body }; }
+    if (/^(open|launch|go to) whatsapp$|^whatsapp$/.test(s)) return { intent: 'open', app: 'whatsapp' };
+    if ((m = s.match(/^(?:send (?:a |an )?)?(?:whatsapp|text|message|msg|sms)(?: message)?(?: to)? (.+)$/)) || ((m = s.match(/^tell (.+)$/)) && !/^tell me\b/.test(s))) { var w1 = splitMsg(m[1]); return { intent: 'whatsapp', to: w1.to, body: w1.body, sms: /^(send (a |an )?)?(text|sms)\b/.test(s) }; }
+    if ((m = s.match(/^(?:add|put|save|write|make|create|take)(?: a)?(?: note)? (.+?) (?:to|in|on|into) (?:my |the )?(?:google )?keep(?: notes?)?$/)) || (m = s.match(/^(?:(?:add|save|put|write|make|create|take)(?: a)? (?:note )?(?:to|in|on|into) (?:my )?(?:google )?keep|keep(?: note)?|google keep|note (?:to|in) keep)[:,]? (.+)$/))) return { intent: 'keep', text: clean(m[1]) };
+    if ((m = s.match(/^(?:add|put) (.+?) (?:to|on) (?:my |the )?(shopping|grocery|groceries) list$/))) return { intent: 'keep', text: clean(m[1]), title: 'Shopping list' };
+    if (/^(open|launch|go to) (google )?keep$/.test(s)) return { intent: 'open', app: 'keep' };
+    if ((m = s.match(/^(?:add|put) (.+?) (?:to|in|on) (?:my )?(?:google )?calendar$/)) || (m = s.match(/^(?:add (?:to|in) (?:my )?calendar|put (?:in|on) (?:my )?calendar|schedule(?: an?)?|calendar|book(?: an?)?|add (?:an )?event|create (?:an )?event|new event|block(?: out)?(?: time for)?)[:,]? (.+)$/)) || (m = s.match(/^((?:meeting|call|appointment|lunch|dinner) with .+)$/))) {
+      var cw = parseWhen(m[1], now);
+      if (cw) return { intent: 'calendar', text: clean(cw.rest) || 'Event', at: cw.date.getTime(), hasTime: cw.hasTime, recur: cw.recur };
+      if (!/^(meeting|call|appointment|lunch|dinner) with /.test(m[1]) || /calendar|schedule|event/.test(s)) return { intent: 'calNoTime', text: clean(m[1]) };
+    }
+    if (/^(open|show|check) (my |google )?calendar$|^what's on my calendar|^my (calendar|schedule)$/.test(s)) return { intent: 'open', app: 'calendar' };
+    if ((m = s.match(/^(?:call|phone|ring|dial|video call) (.+)$/)) && !parseWhen(m[1], now)) return { intent: 'call', to: clean(m[1].replace(/^(my) /, '').replace(/ (now|right now|on whatsapp)$/, '')), wa: /whatsapp|video/.test(s) };
+    if ((m = s.match(/^(?:navigate|directions|get directions|take me|drive me|route|how do i get|how to get)(?: me)?(?: to| home)?(?: to)? (.+)$/))) return { intent: 'maps', q: clean(m[1]), dir: true };
+    if ((m = s.match(/^(?:where is|where's|find|show me|map of|nearest|find me a|find a) (.+?)(?: near me| nearby| on (?:the )?map)?$/)) && /near|nearest|nearby|map|where|restaurant|mosque|masjid|pharmacy|atm|petrol|fuel|shop|hospital|cafe/.test(s)) return { intent: 'maps', q: clean(m[1]) + (/nearest|near me|nearby/.test(s) ? ' near me' : '') };
+    if ((m = s.match(/^play (.+?)(?: on (youtube|spotify|youtube music))?$/))) return { intent: 'play', q: clean(m[1]), on: m[2] || 'youtube' };
+    if ((m = s.match(/^(?:google|search(?: google)?(?: for)?|look up|search the web for|what is|what's|who is|who's|define)(?: for)? (.+)$/)) && !/^(what|who)('s| is) (on|my|the time|the date|up)\b/.test(s)) return { intent: 'search', q: clean(m[1]) };
+    if ((m = s.match(/^(?:open|launch|start) (youtube|spotify|maps|google maps|gmail|instagram|facebook|linkedin|chatgpt|x|twitter)$/))) return { intent: 'open', app: m[1].replace('google ', '') };
 
     // spending
     if ((m = s.match(/^(?:i )?(?:spent|spend|paid|pay|bought|purchased|expense|log expense)\s+(.*)$/)) || (m = s.match(/^((?:rs\.? ?|lkr ?)?[\d,.]+k? ?(?:rs|rupees|lkr|bucks)? (?:on|for) .+)$/))) {
@@ -173,7 +256,12 @@
     }
 
     // habits
-    if ((m = s.match(/^(?:add|new|track|create) (?:a )?habit:? (.+)$/))) return { intent: 'addHabit', name: clean(m[1]) };
+    if (/^(my |what's my |show (me )?my |how's my |how is my )?(streaks?|habits?|xp|level|habit tracker|progress)$/.test(s)) return { intent: 'streak' };
+    if ((m = s.match(/^(?:delete|remove|stop tracking|drop) (?:the )?habit:? (.+)$/))) return { intent: 'delHabit', name: clean(m[1]) };
+    if ((m = s.match(/^(?:add|new|track|create|start)(?: a)?(?: new)? habit(?: to| of|:)? (.+)$/)) || (m = s.match(/^(?:i want to|help me|i'm going to) (.+?) (?:every ?day|daily)(.*)$/)) || (m = s.match(/^track (.+)$/))) {
+      var hw = parseWhen(m[1] + ' ' + (m[2] || ''), now); var hname = clean((hw && hw.rest) || m[1]).replace(/ (every ?day|daily)$/, '');
+      return { intent: 'addHabit', name: hname, h: hw && hw.hasTime ? hw.date.getHours() : null, m: hw && hw.hasTime ? hw.date.getMinutes() : 0 };
+    }
     if ((m = s.match(/^(?:i )?(?:prayed|pray(?:ed)? |offered|read) ?(all(?: five| 5)?(?: prayers)?|fajr|fajar|subah|dhuhr|zuhr|luhar|asr|maghrib|magrib|isha|ishaa)(.*)$/))) {
       if (/^all/.test(m[1])) return { intent: 'pray', which: ['fajr', 'dhuhr', 'asr', 'maghrib', 'isha'] };
       var list = (m[1] + ' ' + m[2]).match(/fajr|fajar|subah|dhuhr|zuhr|luhar|asr|maghrib|magrib|isha|ishaa/g).map(function (p) { return { fajar: 'fajr', subah: 'fajr', zuhr: 'dhuhr', luhar: 'dhuhr', magrib: 'maghrib', ishaa: 'isha' }[p] || p; });
@@ -205,6 +293,6 @@
     return { intent: 'unknown', text: raw.trim() };
   }
 
-  var API = { parse: parse, parseWhen: parseWhen, occurrences: occurrences, category: category };
+  var API = { norm: norm, parse: parse, parseWhen: parseWhen, occurrences: occurrences, category: category };
   if (typeof module !== 'undefined') module.exports = API; else G.JP = API;
 })(this);

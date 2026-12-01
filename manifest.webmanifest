@@ -15,6 +15,7 @@
   ],
   "shortcuts": [
     { "name": "Today", "url": "./#today" },
+    { "name": "Habits", "url": "./#habits" },
     { "name": "Life", "url": "./#life" }
   ]
 }

@@ -13,7 +13,18 @@ const cases = [
   ['drank 2 glasses of water', 'water'], ['went to the gym', 'habitDone'], ['add task finish the proposal by friday', 'task'],
   ['I need to email Ushan tomorrow', 'task'], ['done proposal', 'done'], ['proposal is done', 'done'],
   ['weekly review', 'review'], ['what is on today', 'briefing'], ['good morning jarvis', 'greet'], ['jarvis', 'greet'],
-  ['cancel reminder call mum', 'cancelRem'], ['call the bank tomorrow at 10', 'reminder'], ['blah blah', 'unknown'], ['what can you do', 'help'],
+  ['cancel reminder call mum', 'cancelRem'],
+  ['Jarvis set an alarm for 6:30am', 'reminder'], ['wake me up at half past five', 'reminder'], ['alarm at six thirty am tomorrow', 'reminder'],
+  ['remained me to call ushan at three pm', 'reminder'], ["don't forget to pay the bill tomorrow", 'reminder'], ['remind me at 7 p.m. to pray', 'reminder'],
+  ['snooze', 'snooze'], ['snooze for 5 minutes', 'snooze'], ['stop', 'stopAlarm'], ['undo', 'undo'], ['scratch that', 'undo'],
+  ['send an email to ushan saying the deck is ready', 'email'], ['email ushan at gmail dot com about the meeting', 'email'], ['check my email', 'checkMail'], ['any new emails', 'checkMail'],
+  ['whatsapp mum saying I will be late', 'whatsapp'], ['send a message to Ushan that I am on my way', 'whatsapp'], ['tell sahan the files are uploaded', 'whatsapp'], ['open whatsapp', 'open'],
+  ['add milk and eggs to keep', 'keep'], ['keep note: wifi password is on the router', 'keep'], ['add bread to my shopping list', 'keep'],
+  ['add meeting with client tomorrow at 3pm to calendar', 'calendar'], ['schedule dentist on friday at 4', 'calendar'], ['meeting with ushan tomorrow at 11', 'calendar'],
+  ['call mum', 'call'], ['save mum number 0771234567', 'contact'], ["ushan's number is +94 77 123 4567", 'contact'],
+  ['navigate to galle face', 'maps'], ['nearest mosque', 'maps'], ['play surah rahman', 'play'], ['what is the capital of japan', 'search'],
+  ['new habit meditate every day at 7am', 'addHabit'], ['track reading', 'addHabit'], ['my streaks', 'streak'], ['delete habit gym', 'delHabit'],
+  ['remnid me to stretch in 10 minutes', 'reminder'], ['prayed fudger and asar', 'pray'], ['what time is it', 'time'], ["what's on my list", 'listTasks'], ['call the bank tomorrow at 10', 'reminder'], ['blah blah', 'unknown'], ['what can you do', 'help'],
 ];
 let fail = 0;
 for (const [s, want] of cases) {

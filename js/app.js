@@ -20,13 +20,13 @@
   function cap(s) { return s ? s[0].toUpperCase() + s.slice(1) : s; }
 
   /* ---------- state ---------- */
-  var DEF = { name: '', title: 'Sir', chat: [], rems: [], tasks: [], habits: [{ id: 'gym', name: 'Gym', icon: '🏋️' }, { id: 'read', name: 'Read 20 min', icon: '📖' }, { id: 'quran', name: 'Quran', icon: '📗' }], hlog: {}, water: {}, waterGoal: 8, pray: {}, mood: [], sleep: [], spend: [], journal: [], goals: [], topic: '', sent: {}, voice: true, rate: 1, voiceName: '', budget: 0, lastBrief: '', onboard: false };
+  var DEF = { name: '', title: 'Sir', chat: [], rems: [], tasks: [], habits: [{ id: 'gym', name: 'Gym', icon: '🏋️' }, { id: 'read', name: 'Read 20 min', icon: '📖' }, { id: 'quran', name: 'Quran', icon: '📗' }], hlog: {}, water: {}, waterGoal: 8, pray: {}, mood: [], sleep: [], spend: [], journal: [], goals: [], topic: '', sent: {}, voice: true, rate: 1, voiceName: '', budget: 0, lastBrief: '', onboard: false, contacts: [], xp: 0, freezes: 1, frozen: {}, nudgeH: 20, lang: 'en-GB', convo: true, mailApp: 'gmail', lastFired: null };
   var S;
   function load() {
     var raw = null; try { raw = JSON.parse(localStorage.getItem(KEY)); } catch (e) { raw = null; }
     S = Object.assign(JSON.parse(JSON.stringify(DEF)), raw && typeof raw === 'object' ? raw : {});
-    ['chat', 'rems', 'tasks', 'habits', 'mood', 'sleep', 'spend', 'journal', 'goals'].forEach(function (k) { if (!Array.isArray(S[k])) S[k] = []; });
-    ['hlog', 'water', 'pray', 'sent'].forEach(function (k) { if (!S[k] || typeof S[k] !== 'object' || Array.isArray(S[k])) S[k] = {}; });
+    ['chat', 'rems', 'tasks', 'habits', 'mood', 'sleep', 'spend', 'journal', 'goals', 'contacts'].forEach(function (k) { if (!Array.isArray(S[k])) S[k] = []; });
+    ['hlog', 'water', 'pray', 'sent', 'frozen'].forEach(function (k) { if (!S[k] || typeof S[k] !== 'object' || Array.isArray(S[k])) S[k] = {}; });
     if (!S.topic) S.topic = 'jarvis-' + Array.from(crypto.getRandomValues(new Uint8Array(12))).map(function (b) { return (b % 36).toString(36); }).join('');
   }
   function save() { try { localStorage.setItem(KEY, JSON.stringify(S)); } catch (e) { toast('Storage full — export a backup'); } }
@@ -50,28 +50,36 @@
       var v = bestVoice(); if (v) { u.voice = v; u.lang = v.lang; } else u.lang = 'en-GB';
       u.rate = S.rate || 1; u.pitch = 0.9;
       u.onstart = function () { document.body.classList.add('speaking'); };
-      u.onend = u.onerror = function () { document.body.classList.remove('speaking'); };
+      u.onend = u.onerror = function () { document.body.classList.remove('speaking'); if (relisten) { relisten = false; setTimeout(function () { if (!listening && view === 'talk') listen(); }, 250); } };
       synth.speak(u);
     } catch (e) {}
   }
 
   /* ---------- voice in (free Web Speech API) ---------- */
+  var relisten = false, pend = null, lastSnap = null;
   var SR = window.SpeechRecognition || window.webkitSpeechRecognition, rec = null, listening = false;
   function listen() {
     if (!SR) { toast('Voice input needs Chrome on Android. You can type instead.'); $('#inp').focus(); return; }
     if (listening) { try { rec.stop(); } catch (e) {} return; }
     if (synth) synth.cancel();
-    rec = new SR(); rec.lang = 'en-GB'; rec.interimResults = true; rec.maxAlternatives = 1; rec.continuous = false;
-    var final = '';
+    rec = new SR(); rec.lang = S.lang || 'en-GB'; rec.interimResults = true; rec.maxAlternatives = 5; rec.continuous = false;
+    var final = '', alts = [];
     rec.onstart = function () { listening = true; document.body.classList.add('listening'); setLive('Listening…'); beep(880); };
     rec.onresult = function (e) {
       var interim = ''; final = '';
-      for (var i = 0; i < e.results.length; i++) { if (e.results[i].isFinal) final += e.results[i][0].transcript; else interim += e.results[i][0].transcript; }
+      for (var i = 0; i < e.results.length; i++) { if (e.results[i].isFinal) { final += e.results[i][0].transcript; alts = Array.from(e.results[i]).map(function (a) { return a.transcript; }); } else interim += e.results[i][0].transcript; }
       setLive(final || interim);
     };
     rec.onerror = function (e) { if (e.error === 'not-allowed') toast('Microphone blocked. Allow mic access for this site in Chrome settings.'); else if (e.error !== 'no-speech' && e.error !== 'aborted') toast('Voice error: ' + e.error); };
-    rec.onend = function () { listening = false; document.body.classList.remove('listening'); setLive(''); if (final.trim()) handle(final.trim()); };
+    rec.onend = function () { listening = false; document.body.classList.remove('listening'); setLive(''); if (final.trim()) handle(bestAlt(final.trim(), alts)); };
     try { rec.start(); } catch (e) { listening = false; }
+  }
+  /* speech engines return several guesses; take the first one that is an actual command */
+  function bestAlt(first, alts) {
+    if (pend || alts.length < 2) return first;
+    if (JP.parse(first).intent !== 'unknown') return first;
+    for (var i = 1; i < alts.length; i++) { var a = alts[i].trim(); if (a && JP.parse(a).intent !== 'unknown') return a; }
+    return first;
   }
   function setLive(t) { var el = $('#live'); if (el) el.textContent = t; }
   var actx;
@@ -84,20 +92,23 @@
   var syncing = false;
   function syncPush() {
     if (syncing || !S.pushOn || !navigator.onLine) return Promise.resolve();
-    syncing = true;
+    syncing = true; S.nudgeSig = S.nudgeSig || {};
     var now = Date.now(), want = {}, jobs = [];
     S.rems.forEach(function (r) {
       if (r.off) return;
-      JP.occurrences(r, now + 15e3, now + WINDOW).slice(0, 40).forEach(function (t) { want[seq(r.id, t)] = { t: t, r: r }; });
+      JP.occurrences(r, now + 15e3, now + WINDOW).slice(0, 40).forEach(function (t) { if (r.habit && habitDoneOn(r.habit, dkey(t))) return; want[seq(r.id, t)] = { t: t, r: r }; });
     });
+    // Duolingo-style "streak at risk" nudge each evening, skipped once today's habits are done
+    if (S.habits.length && S.nudgeH != null) for (var dd = 0; dd < 3; dd++) { var nt = dayStart(now + dd * DAY) + S.nudgeH * 3600e3; if (nt > now + 15e3 && nt < now + WINDOW && !(dd === 0 && allHabitsDone())) want['jn' + dkey(nt).replace(/-/g, '')] = { t: nt, nudge: true }; }
     // keep-alive: if JARVIS isn't opened for ~3 days, remind to open it so recurring reminders keep flowing
     if (S.rems.some(function (r) { return r.recur && !r.off; })) { var ka = now + WINDOW - 60e3; want['jkeep'] = { t: ka, keep: true }; }
     Object.keys(S.sent).forEach(function (k) { if (!want[k] && S.sent[k] > now) jobs.push(function () { return ntfy('/' + k, { method: 'DELETE' }).then(function () { delete S.sent[k]; }); }); else if (S.sent[k] <= now) delete S.sent[k]; });
     Object.keys(want).forEach(function (k) {
-      if (S.sent[k] === want[k].t) return;
-      var w = want[k], body = w.keep ? 'Open me once so I can keep your recurring reminders running, ' + S.title + '.' : w.r.text;
+      var w = want[k], body = w.keep ? 'Open me once so I can keep your recurring reminders running, ' + S.title + '.' : w.nudge ? nudgeText() : w.r.text;
+      if (S.sent[k] === w.t && (!w.nudge || S.nudgeSig[k] === body)) return;
+      if (w.nudge) S.nudgeSig[k] = body;
       jobs.push(function () {
-        return ntfy('/' + k, { method: 'POST', body: body, headers: { 'Title': w.keep ? 'JARVIS — check in' : 'JARVIS', 'At': String(Math.floor(w.t / 1000)), 'Tags': w.keep ? 'robot' : 'bell', 'Priority': w.keep ? '3' : '4', 'Click': location.href.split('#')[0] } })
+        return ntfy('/' + k, { method: 'POST', body: body, headers: { 'Title': w.keep ? 'JARVIS — check in' : w.nudge ? 'JARVIS — streak at risk' : w.r.alarm ? 'JARVIS ALARM' : 'JARVIS', 'At': String(Math.floor(w.t / 1000)), 'Tags': w.keep ? 'robot' : w.nudge ? 'fire' : w.r.alarm ? 'rotating_light,alarm_clock' : 'bell', 'Priority': w.keep ? '3' : (w.r && w.r.alarm) ? '5' : '4', 'Click': location.href.split('#')[0] } })
           .then(function () { S.sent[k] = w.t; });
       });
     });
@@ -116,8 +127,10 @@
       JP.occurrences(r, now - 60e3, now).forEach(function (t) {
         var k = r.id + t; if (fired[k] || (r.done && r.done >= t)) return; fired[k] = 1; r.done = t;
         if (!r.recur) r.off = true;
-        say('⏰ ' + cap(r.text) + ', ' + S.title + '.', true);
-        if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
+        if (r.habit && habitDoneOn(r.habit, dkey())) return;
+        S.lastFired = { text: r.text, alarm: !!r.alarm, t: now };
+        say((r.alarm ? '⏰ ' : '🔔 ') + cap(r.text) + ', ' + S.title + '.', true, false, [{ l: 'Snooze 10 min', say: 'snooze' }]);
+        if (r.alarm) ring(r.text); else if (navigator.vibrate) navigator.vibrate([200, 100, 200]);
         save(); render();
       });
     });
@@ -146,6 +159,80 @@
   function todayHabits() { var d = dkey(); return S.habits.map(function (h) { return { h: h, done: !!(S.hlog[d] && S.hlog[d][h.id]) }; }); }
   function streak(test) { var n = 0, t = Date.now(); if (!test(dkey(t))) t -= DAY; while (test(dkey(t)) && n < 999) { n++; t -= DAY; } return n; }
   function markHabit(id) { var d = dkey(); S.hlog[d] = S.hlog[d] || {}; S.hlog[d][id] = 1; }
+
+  /* ---------- habits, Duolingo style ---------- */
+  function habitDoneOn(id, d) { return !!(S.hlog[d] && S.hlog[d][id]); }
+  function anyDone(d) { var l = S.hlog[d]; return !!(l && S.habits.some(function (h) { return l[h.id]; })); }
+  function allHabitsDone(d) { d = d || dkey(); return S.habits.length > 0 && S.habits.every(function (h) { return habitDoneOn(h.id, d); }); }
+  function dayOk(d) { return anyDone(d) || !!S.frozen[d]; }
+  function bigStreak() { var n = 0, t = Date.now(); if (!dayOk(dkey(t))) t -= DAY; while (dayOk(dkey(t)) && n < 3650) { if (anyDone(dkey(t))) n++; t -= DAY; } return n; }
+  function hStreak(id) { var n = 0, t = Date.now(); if (!habitDoneOn(id, dkey(t))) t -= DAY; while ((habitDoneOn(id, dkey(t)) || S.frozen[dkey(t)]) && n < 3650) { if (habitDoneOn(id, dkey(t))) n++; t -= DAY; } return n; }
+  function hBest(id) { var keys = Object.keys(S.hlog).sort(), best = 0, run = 0, prev = null; keys.forEach(function (d) { if (!habitDoneOn(id, d)) return; run = prev && (new Date(d) - new Date(prev)) <= DAY * 1.1 ? run + 1 : 1; prev = d; if (run > best) best = run; }); return best; }
+  var LV = [0, 50, 150, 300, 500, 800, 1200, 1700, 2300, 3000, 4000, 5200, 6600, 8200, 10000];
+  function level() { var l = 1; LV.forEach(function (x, i) { if (S.xp >= x) l = i + 1; }); var cur = LV[l - 1], nx = LV[l] || cur + 2000; return { l: l, pct: Math.round((S.xp - cur) / (nx - cur) * 100), next: nx }; }
+  function league() { var l = level().l; return l >= 12 ? 'Diamond' : l >= 9 ? 'Obsidian' : l >= 7 ? 'Ruby' : l >= 5 ? 'Gold' : l >= 3 ? 'Silver' : 'Bronze'; }
+  /* use streak freezes for missed days (on open) */
+  function applyFreezes() {
+    var y = dayStart() - DAY, miss = [], t = y;
+    while (!dayOk(dkey(t)) && miss.length < 3) { miss.push(dkey(t)); t -= DAY; }
+    if (!miss.length || !anyDone(dkey(t))) return;
+    if (miss.length <= S.freezes) { miss.forEach(function (d) { S.frozen[d] = 1; }); S.freezes -= miss.length; S.freezeMsg = '🧊 Streak freeze used for ' + miss.length + ' missed day' + (miss.length > 1 ? 's' : '') + '. Your streak survives, ' + T() + '. Freezes left: ' + S.freezes + '.'; }
+  }
+  function nudgeText() {
+    var st = bigStreak(), left = S.habits.filter(function (h) { return !habitDoneOn(h.id, dkey()); }).map(function (h) { return h.name; });
+    return st ? '🔥 Your ' + st + '-day streak ends at midnight. Still to do: ' + left.join(', ') + '.' : 'Start a streak today: ' + left.slice(0, 3).join(', ') + '.';
+  }
+  /* mark/unmark: returns reward text */
+  function setHabit(id, on) {
+    var d = dkey(), before = anyDone(d), wasAll = allHabitsDone(d);
+    S.hlog[d] = S.hlog[d] || {};
+    if (!!S.hlog[d][id] === on) return '';
+    S.hlog[d][id] = on ? 1 : 0;
+    var gain = 10 + (on && !wasAll && allHabitsDone(d) ? 20 : 0) + (on && !before ? 5 : 0);
+    S.xp = Math.max(0, S.xp + (on ? gain : -10));
+    if (!on) { syncPush(); return ''; }
+    var st = bigStreak(), msg = '+' + gain + ' XP';
+    if (!before) { if ([7, 14, 30, 50, 100, 365].indexOf(st) >= 0 && S.freezes < 2) { S.freezes++; msg += ' · 🧊 streak freeze earned'; } }
+    celebrate(id, gain, st, !before, allHabitsDone(d) && !wasAll);
+    syncPush();
+    return msg;
+  }
+  function celebrate(id, gain, st, firstToday, perfect) {
+    var h = S.habits.find(function (x) { return x.id === id; }) || { name: '' };
+    if (navigator.vibrate) navigator.vibrate([20, 40, 60]);
+    chime(perfect ? [523, 659, 784, 1047] : firstToday ? [523, 784, 1047] : [659, 988]);
+    var o = document.createElement('div'); o.className = 'cele' + (firstToday || perfect ? ' big' : '');
+    o.innerHTML = (firstToday || perfect ? '<div class="flame">🔥</div><div class="stn">' + st + '</div><div class="stl">day streak' + (perfect ? ' · perfect day!' : '') + '</div>' : '<div class="chk">✓</div><div class="stl">' + esc(h.name) + '</div>') + '<div class="xp">+' + gain + ' XP</div>' +
+      Array.from({ length: 24 }, function (_, i) { return '<i style="--x:' + (Math.random() * 100) + '%;--d:' + (Math.random() * .6) + 's;--c:' + ['#3ee6ff', '#ffb52e', '#43f0a4', '#ff6b9a'][i % 4] + '"></i>'; }).join('');
+    document.body.appendChild(o); o.addEventListener('click', function () { o.remove(); });
+    setTimeout(function () { o.classList.add('out'); setTimeout(function () { o.remove(); }, 400); }, firstToday || perfect ? 2200 : 1100);
+  }
+  function chime(notes) { try { actx = actx || new (window.AudioContext || window.webkitAudioContext)(); notes.forEach(function (f, i) { var o = actx.createOscillator(), g = actx.createGain(), t0 = actx.currentTime + i * .09; o.type = 'triangle'; o.frequency.value = f; g.gain.setValueAtTime(.0001, t0); g.gain.exponentialRampToValueAtTime(.12, t0 + .02); g.gain.exponentialRampToValueAtTime(.0001, t0 + .35); o.connect(g); g.connect(actx.destination); o.start(t0); o.stop(t0 + .4); }); } catch (e) {} }
+
+  /* ---------- alarm ringing (while JARVIS is open) ---------- */
+  var ringT = null;
+  function ring(text) {
+    stopRing();
+    var o = document.createElement('div'); o.className = 'ringer'; o.id = 'ringer';
+    o.innerHTML = '<div class="rt">' + new Date().toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) + '</div><div class="rx">' + esc(cap(text)) + '</div>' + reactor(true) + '<div class="row2"><button class="btn" id="rsn">Snooze 10 min</button><button class="btn danger" id="rst">Stop</button></div><p class="mut c">Or say "snooze" / "stop"</p>';
+    document.body.appendChild(o);
+    o.querySelector('#rsn').onclick = function () { handle('snooze'); };
+    o.querySelector('#rst').onclick = function () { handle('stop'); };
+    var k = 0; ringT = setInterval(function () { chime([880, 660, 880, 660]); if (navigator.vibrate) navigator.vibrate([400, 200, 400]); if (++k > 60) stopRing(); }, 1500);
+  }
+  function stopRing() { if (ringT) clearInterval(ringT); ringT = null; var o = $('#ringer'); if (o) o.remove(); if (navigator.vibrate) navigator.vibrate(0); }
+
+  /* ---------- connectors: Gmail, WhatsApp, Keep, Calendar, phone, Maps (deep links, $0, no logins) ---------- */
+  function contact(name) { name = (name || '').toLowerCase().trim(); if (!name) return null; return S.contacts.find(function (c) { return c.name.toLowerCase() === name || (c.alias || []).indexOf(name) >= 0; }) || findBy(S.contacts, name, 'name'); }
+  function waNum(p) { p = String(p).replace(/[^\d+]/g, ''); if (/^0\d{9}$/.test(p)) p = '94' + p.slice(1); return p.replace(/^\+/, ''); }
+  function gcalDate(t, allDay) { var d = new Date(t); if (allDay) return d.toISOString().slice(0, 10).replace(/-/g, ''); return d.toISOString().replace(/[-:]/g, '').replace(/\.\d{3}/, ''); }
+  function link(url) { return url; }
+  /* open now if we're still inside the user's tap; otherwise give a button (browsers block pop-ups from voice) */
+  function openUrl(u) { try { if (navigator.userActivation && navigator.userActivation.isActive) { window.open(u, '_blank', 'noopener'); return true; } } catch (e) {} return false; }
+  function shareNote(title, text) {
+    if (navigator.share) return navigator.share({ title: title, text: text }).then(function () { return true; }, function () { return false; });
+    return Promise.resolve(false);
+  }
 
   var ACK = ['Done, {T}.', 'Noted, {T}.', 'Consider it done, {T}.', 'Logged, {T}.', 'As you wish, {T}.', 'Very good, {T}.'];
   function ack() { return pick(ACK).replace('{T}', T()); }
@@ -207,21 +294,39 @@
     return out.join(' ');
   }
 
+  function dur(ms) { var m = Math.round(ms / 60e3), h = Math.floor(m / 60); return (h ? h + ' hour' + (h > 1 ? 's' : '') + ' ' : '') + (m % 60 ? (m % 60) + ' minutes' : '').trim(); }
+  function habitIcon(n) { var M = [[/gym|workout|exercise|run|walk|push|lift|yoga|stretch/, '🏋️'], [/read|book/, '📖'], [/quran|surah|dua|dhikr|pray/, '📗'], [/water|drink/, '💧'], [/meditat|breath|mind/, '🧘'], [/sleep|bed/, '😴'], [/journal|write/, '✍️'], [/code|study|learn|course|language/, '🧠'], [/sugar|junk|smok|phone|social|scroll/, '🚫'], [/vitamin|pill|medic/, '💊'], [/clean|tidy|bed/, '🧹'], [/save|money|budget/, '💰']]; for (var i = 0; i < M.length; i++) if (M[i][0].test(n.toLowerCase())) return M[i][1]; return '⭐'; }
+  function load2() { ['chat', 'rems', 'tasks', 'habits', 'mood', 'sleep', 'spend', 'journal', 'goals', 'contacts'].forEach(function (k) { if (!Array.isArray(S[k])) S[k] = []; }); ['hlog', 'water', 'pray', 'sent', 'frozen'].forEach(function (k) { if (!S[k] || typeof S[k] !== 'object') S[k] = {}; }); }
   function help() {
     return 'At your service, ' + T() + '. Tap the reactor and talk, or type. For example:<br>' +
       '• "Remind me to call mum at 6pm" / "every day at 9pm to journal"<br>• "Add task finish the proposal by Friday", "done proposal"<br>' +
       '• "Spent 1500 on lunch", "how much did I spend this week"<br>• "I slept 7 hours", "feeling great", "mood 6 tired"<br>' +
       '• "Journal: …", "prayed fajr and dhuhr", "drank 2 glasses of water", "went to the gym"<br>' +
-      '• "New goal: run a 10k by March", "goal 10k to 40%"<br>• "Briefing", "weekly review", "cancel reminder call mum"';
+      '• "New goal: run a 10k by March", "goal 10k to 40%"<br>• "Briefing", "weekly review", "cancel reminder call mum"<br>' +
+      '• Alarms: "wake me up at 5:30", "alarm every weekday at 6am", "snooze", "stop"<br>• Habits: "new habit meditate every day at 7am", "done meditate", "my streaks"<br>' +
+      '• Apps: "WhatsApp mum saying I\'m on my way", "email Ushan about the deck", "check my email", "add milk to my shopping list", "meeting with Sahan tomorrow at 3", "call mum", "navigate to Galle Face", "play Surah Rahman"<br>• Mistake? Say "undo".';
   }
 
+  var READ = ['greet', 'thanks', 'help', 'time', 'listRems', 'listTasks', 'spendQ', 'listGoals', 'briefing', 'review', 'streak', 'listContacts', 'checkMail', 'open', 'search', 'maps', 'play', 'call', 'email', 'whatsapp', 'keep', 'calendar', 'unknown', 'undo', 'remNoTime', 'calNoTime', 'stopAlarm'];
+  var acts = null;
   function handle(text) {
     say(text, false, true);
     var r = JP.parse(text), out;
+    // follow-up answers: "when?" -> "at 5pm"
+    if (pend && (r.intent === 'unknown' || r.guessed || r.intent === 'time')) {
+      var w = JP.parseWhen(pend.text ? 'x ' + JP.norm(text) : JP.norm(text), new Date());
+      if (pend.k === 'rem' && w) r = { intent: 'reminder', text: pend.text, at: w.date.getTime(), recur: w.recur, alarm: pend.alarm };
+      else if (pend.k === 'cal' && w) r = { intent: 'calendar', text: pend.text, at: w.date.getTime(), hasTime: w.hasTime };
+      else if (pend.k === 'rem' && !w && /^(no|cancel|never ?mind|forget it)/i.test(text)) r = { intent: 'thanks' };
+    }
+    pend = null; acts = null;
+    if (READ.indexOf(r.intent) < 0) lastSnap = JSON.stringify(Object.assign({}, S, { chat: undefined }));
     try { out = act(r, text); } catch (e) { out = 'My apologies, ' + T() + ', something went wrong: ' + e.message; }
+    if (r.fuzzy && out) out = '(Heard "' + text + '".) ' + out;
     save(); render();
-    say(out);
-    if (r.intent === 'reminder' || r.intent === 'cancelRem') syncPush();
+    if (pend && S.convo) relisten = true;
+    say(out, false, false, acts);
+    if (['reminder', 'cancelRem', 'undo', 'snooze', 'habitDone', 'addHabit', 'delHabit'].indexOf(r.intent) >= 0) syncPush();
   }
 
   function act(r, text) {
@@ -234,10 +339,76 @@
       case 'reminder':
         if (!r.text) return 'What should I remind you about, ' + T() + '?';
         if (!r.recur && r.at < now) return 'That time has already passed, ' + T() + '. When should I remind you?';
-        x = { id: uid(), text: r.text, at: r.at, recur: r.recur || null, created: now };
+        x = { id: uid(), text: r.text, at: r.at, recur: r.recur || null, alarm: !!r.alarm, created: now };
         S.rems.push(x);
+        if (r.alarm) return 'Alarm set for ' + (r.recur ? recurTxt(r.recur) : when(r.at)) + (r.text !== 'Alarm' && r.text !== 'Wake up' ? ': ' + r.text : '') + ', ' + T() + '. ' + (r.at - now < 864e5 && !r.recur ? 'That is in ' + dur(r.at - now) + '. ' : '') + (S.pushOn ? 'It will ring through ntfy at max priority.' : 'Set up phone alerts in Settings so it rings when I am closed.');
         return ack() + ' I will remind you to ' + r.text + ' ' + (r.recur ? recurTxt(r.recur) : when(r.at)) + '.' + (r.guessed ? ' (I took that as a reminder. Say "cancel reminder ' + r.text + '" if not.)' : '') + (S.pushOn ? '' : ' Note: phone alerts are not set up yet, so I can only alert you while I am open. See Settings.');
-      case 'remNoTime': return 'When should I remind you to ' + (r.text || 'do that') + ', ' + T() + '? Try "remind me to ' + (r.text || '…') + ' at 5pm".';
+      case 'remNoTime': pend = { k: 'rem', text: r.text || (r.alarm ? 'Alarm' : 'Reminder'), alarm: r.alarm }; return r.alarm ? 'For what time, ' + T() + '?' : 'When should I remind you to ' + (r.text || 'do that') + ', ' + T() + '?';
+      case 'stopAlarm': if (ringT) { stopRing(); return pick(['Alarm off. Good morning, ' + T() + '.', 'Silenced, ' + T() + '.']); } if (synth) synth.cancel(); return 'Standing by, ' + T() + '.';
+      case 'snooze':
+        stopRing();
+        var lf = S.lastFired; if (!lf || now - lf.t > 3 * 3600e3) return 'There is nothing to snooze, ' + T() + '.';
+        S.rems.push({ id: uid(), text: lf.text, at: now + r.mins * 60e3, recur: null, alarm: lf.alarm, created: now }); S.lastFired = null;
+        return 'Snoozed. I will ' + (lf.alarm ? 'ring' : 'remind you') + ' again at ' + fmtT(now + r.mins * 60e3) + '.';
+      case 'undo':
+        if (!lastSnap) return 'There is nothing to undo, ' + T() + '.';
+        var keepChat = S.chat; S = Object.assign(JSON.parse(lastSnap), { chat: keepChat }); load2(); lastSnap = null; return 'Undone, ' + T() + '. Last change reversed.';
+      case 'contact':
+        x = contact(r.name); if (!x || x.name.toLowerCase() !== r.name.toLowerCase()) { x = { id: uid(), name: cap(r.name) }; S.contacts.push(x); }
+        if (r.phone) x.phone = r.phone; if (r.email) x.email = r.email;
+        return ack() + ' ' + x.name + ': ' + [x.phone, x.email].filter(Boolean).join(', ') + '. Now you can say "WhatsApp ' + x.name.toLowerCase() + ' saying …".';
+      case 'listContacts': return S.contacts.length ? 'Contacts: ' + S.contacts.map(function (c) { return c.name + ' (' + [c.phone, c.email].filter(Boolean).join(', ') + ')'; }).join('; ') + '.' : 'No contacts saved. Say "save mum\'s number 077…" or use Settings → Contacts.';
+      case 'checkMail':
+        acts = [{ l: 'Open Gmail', u: 'https://mail.google.com/mail/u/0/#inbox' }];
+        return openUrl(acts[0].u) ? 'Opening your inbox, ' + T() + '.' : 'Your inbox, ' + T() + '. Tap to open Gmail.';
+      case 'email':
+        var ec = /@/.test(r.to) ? { name: r.to, email: r.to } : contact(r.to), em = ec && ec.email || '';
+        var subj = r.body ? cap(r.body.split(' ').slice(0, 7).join(' ')) : '', body = r.body ? cap(r.body) + (/[.!?]$/.test(r.body) ? '' : '.') : '';
+        var gm = 'https://mail.google.com/mail/?view=cm&fs=1&to=' + encodeURIComponent(em) + '&su=' + encodeURIComponent(subj) + '&body=' + encodeURIComponent(body);
+        acts = [{ l: 'Open in Gmail', u: gm }, { l: 'Other mail app', u: 'mailto:' + encodeURIComponent(em) + '?subject=' + encodeURIComponent(subj) + '&body=' + encodeURIComponent(body) }];
+        openUrl(gm);
+        return 'Email drafted' + (em ? ' to ' + em : ec ? '' : ' (I do not have ' + cap(r.to) + '\'s address; say "' + r.to + '\'s email is …" to save it)') + (r.body ? ': "' + body + '"' : '') + '. Tap to review and send, ' + T() + '.';
+      case 'whatsapp': case 'call':
+        var wc = contact(r.to), ph = wc && wc.phone;
+        if (/^\+?\d[\d -]{7,}$/.test(r.to)) ph = r.to;
+        if (r.intent === 'call') {
+          if (!ph) { acts = [{ l: 'Pick contact', pick: 'call:' + r.to }]; return 'I do not have a number for ' + cap(r.to) + ', ' + T() + '. Tap to pick them from your contacts, or say "save ' + r.to + ' number 077…".'; }
+          acts = [{ l: '📞 Call ' + (wc ? wc.name : ph), u: 'tel:' + ph }, { l: 'WhatsApp call', u: 'https://wa.me/' + waNum(ph) }]; openUrl('tel:' + ph);
+          return 'Calling ' + (wc ? wc.name : ph) + ', ' + T() + '.';
+        }
+        var txt = r.body ? cap(r.body) : '';
+        if (!ph) { acts = [{ l: 'Pick contact', pick: 'wa:' + r.to + '|' + txt }, { l: 'Open WhatsApp (choose chat)', u: 'https://wa.me/?text=' + encodeURIComponent(txt) }]; return 'Message ready' + (txt ? ': "' + txt + '"' : '') + '. I do not have ' + cap(r.to) + '\'s number yet. Tap "Pick contact" (it is saved for next time) or choose the chat in WhatsApp.'; }
+        var wu = r.sms ? 'sms:' + ph + '?body=' + encodeURIComponent(txt) : 'https://wa.me/' + waNum(ph) + '?text=' + encodeURIComponent(txt);
+        acts = [{ l: r.sms ? 'Send SMS' : 'Send on WhatsApp', u: wu }]; openUrl(wu);
+        return (r.sms ? 'Text' : 'WhatsApp') + ' to ' + wc.name + ' ready' + (txt ? ': "' + txt + '"' : '') + '. Tap send in ' + (r.sms ? 'Messages' : 'WhatsApp') + ', ' + T() + '.';
+      case 'keep':
+        x = r.title || 'From JARVIS';
+        acts = [{ l: 'Save to Keep', share: x + '\n' + r.text }, { l: 'Open Keep', u: 'https://keep.google.com/' }];
+        S.journal.push({ id: uid(), text: '[Keep] ' + r.text, t: now });
+        return 'Note ready: "' + r.text + '". Tap "Save to Keep" and choose Keep from the share sheet. I have also kept a copy in your journal.';
+      case 'calendar':
+        var allDay = !r.hasTime, st = gcalDate(r.at, allDay), en = gcalDate(allDay ? r.at + DAY : r.at + 3600e3, allDay);
+        var gc = 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent(cap(r.text)) + '&dates=' + st + '/' + en + (r.recur ? '&recur=' + encodeURIComponent('RRULE:FREQ=' + (r.recur.t === 'weekly' ? 'WEEKLY' : 'DAILY')) : '');
+        acts = [{ l: 'Add to Google Calendar', u: gc }]; openUrl(gc);
+        if (r.hasTime && r.at - 30 * 60e3 > now) S.rems.push({ id: uid(), text: cap(r.text) + ' in 30 minutes', at: r.at - 30 * 60e3, recur: null, created: now });
+        return 'Event: ' + cap(r.text) + ', ' + (allDay ? fmtD(r.at) : when(r.at)) + '. Tap to add it to Google Calendar.' + (r.hasTime ? ' I will also remind you 30 minutes before.' : '');
+      case 'calNoTime': pend = { k: 'cal', text: r.text }; return 'When is ' + r.text + ', ' + T() + '?';
+      case 'maps':
+        x = r.dir ? 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(r.q) : 'https://www.google.com/maps/search/' + encodeURIComponent(r.q);
+        acts = [{ l: 'Open Maps', u: x }]; openUrl(x); return (r.dir ? 'Route to ' : 'Searching the map for ') + r.q + ', ' + T() + '.';
+      case 'play':
+        x = r.on === 'spotify' ? 'https://open.spotify.com/search/' + encodeURIComponent(r.q) : 'https://www.youtube.com/results?search_query=' + encodeURIComponent(r.q);
+        acts = [{ l: 'Play on ' + (r.on === 'spotify' ? 'Spotify' : 'YouTube'), u: x }]; openUrl(x); return 'Queuing up ' + r.q + ', ' + T() + '.';
+      case 'search':
+        x = 'https://www.google.com/search?q=' + encodeURIComponent(r.q); acts = [{ l: 'Search Google', u: x }]; openUrl(x); return 'Looking up "' + r.q + '", ' + T() + '.';
+      case 'open':
+        x = { whatsapp: 'https://wa.me/', keep: 'https://keep.google.com/', calendar: 'https://calendar.google.com/', gmail: 'https://mail.google.com/', youtube: 'https://www.youtube.com/', spotify: 'https://open.spotify.com/', maps: 'https://www.google.com/maps', instagram: 'https://www.instagram.com/', facebook: 'https://www.facebook.com/', linkedin: 'https://www.linkedin.com/', chatgpt: 'https://chatgpt.com/', x: 'https://x.com/', twitter: 'https://x.com/' }[r.app];
+        acts = [{ l: 'Open ' + cap(r.app), u: x }]; openUrl(x); return 'Opening ' + cap(r.app) + ', ' + T() + '.';
+      case 'streak':
+        var lv = level(); return '🔥 ' + bigStreak() + '-day streak. Level ' + lv.l + ' (' + league() + ' league), ' + S.xp + ' XP, ' + S.freezes + ' streak freeze' + (S.freezes === 1 ? '' : 's') + '. ' + S.habits.map(function (h) { return h.name + ' ' + hStreak(h.id) + 'd'; }).join(', ') + '.';
+      case 'delHabit':
+        x = findBy(S.habits, r.name, 'name'); if (!x) return 'No habit called "' + r.name + '".';
+        S.habits = S.habits.filter(function (h) { return h !== x; }); S.rems = S.rems.filter(function (q) { return q.habit !== x.id; }); return 'Stopped tracking ' + x.name + '. Say "undo" if that was a mistake.';
       case 'listRems':
         x = S.rems.filter(function (r) { return !r.off; });
         return x.length ? 'Your reminders: ' + x.map(function (r) { return r.text + ' — ' + (r.recur ? recurTxt(r.recur) : when(r.at)); }).join('; ') + '.' : 'No active reminders, ' + T() + '.';
@@ -253,7 +424,7 @@
         return x.length ? 'Open tasks: ' + x.map(function (t, i) { return (i + 1) + '. ' + t.text + (t.due ? ' (' + fmtD(t.due) + ')' : ''); }).join('; ') + '.' : 'Your list is clear, ' + T() + '. Impressive.';
       case 'done':
         x = findBy(S.tasks.filter(function (t) { return !t.done; }), r.q);
-        if (!x) { var hb = findBy(S.habits, r.q, 'name'); if (hb) { markHabit(hb.id); return ack() + ' ' + hb.name + ' marked for today. Streak: ' + streak(function (d) { return S.hlog[d] && S.hlog[d][hb.id]; }) + ' day(s).'; } return 'I could not find a task matching "' + r.q + '".'; }
+        if (!x) { var hb = findBy(S.habits, r.q, 'name'); if (hb) { var rw2 = setHabit(hb.id, true); return ack() + ' ' + hb.name + ' done. ' + rw2 + ' 🔥 ' + hStreak(hb.id) + '-day streak.'; } return 'I could not find a task matching "' + r.q + '".'; }
         x.done = now; return pick(['Excellent work, ' + T() + '.', 'Splendid.', 'One less thing.']) + ' "' + x.text + '" is done. ' + S.tasks.filter(function (t) { return !t.done; }).length + ' to go.';
       case 'spend':
         x = { id: uid(), amt: r.amt, note: r.note, cat: r.cat, t: r.yesterday ? now - DAY : now };
@@ -294,10 +465,12 @@
       case 'habitDone':
         x = S.habits.find(function (h) { return h.id === r.name; }) || findBy(S.habits, r.name, 'name');
         if (!x) { x = { id: r.name, name: cap(r.name), icon: '✅' }; S.habits.push(x); }
-        markHabit(x.id);
-        return ack() + ' ' + x.name + ' done. Streak: ' + streak(function (dd) { return S.hlog[dd] && S.hlog[dd][x.id]; }) + ' day(s).';
+        var rw = setHabit(x.id, true);
+        return ack() + ' ' + x.name + ' done. ' + (rw || 'Already ticked today.') + ' 🔥 ' + hStreak(x.id) + '-day streak.' + (allHabitsDone() ? ' All habits complete today.' : '');
       case 'addHabit':
-        S.habits.push({ id: uid(), name: cap(r.name), icon: '✅' }); return 'I will track "' + cap(r.name) + '" daily. Tick it on the Today tab or say "done ' + r.name + '".';
+        var nh = { id: uid(), name: cap(r.name), icon: habitIcon(r.name) }; S.habits.push(nh);
+        if (r.h != null) S.rems.push({ id: uid(), text: 'Time to ' + r.name + ' 🔥 keep your streak', at: JP.parseWhen('every day at ' + r.h + ':' + (r.m < 10 ? '0' : '') + r.m, new Date()).date.getTime(), recur: { t: 'daily', h: r.h, m: r.m }, habit: nh.id, created: now });
+        return 'New habit: ' + nh.icon + ' ' + nh.name + '. +10 XP every day you do it' + (r.h != null ? ', and I will nudge you daily at ' + fmtT(new Date(2000, 0, 1, r.h, r.m)) : '') + '. Say "done ' + r.name + '" or tick it on the Habits tab.';
       case 'briefing': return briefing();
       case 'review': return review(r.focus);
       default:
@@ -305,8 +478,8 @@
     }
   }
 
-  function say(text, alert, user) {
-    S.chat.push({ u: !!user, x: text, t: Date.now() });
+  function say(text, alert, user, a) {
+    S.chat.push({ u: !!user, x: text, t: Date.now(), a: a || undefined });
     if (S.chat.length > 120) S.chat = S.chat.slice(-120);
     save();
     if (!user) speak(text);
@@ -325,7 +498,7 @@
   function renderChat() {
     var box = $('#chat'); if (!box) return;
     var items = S.chat.slice(-40);
-    box.innerHTML = items.length ? items.map(function (m) { return '<div class="msg ' + (m.u ? 'me' : 'jv') + '">' + (m.u ? esc(m.x) : esc(m.x).replace(/&lt;br&gt;/g, '<br>')) + '</div>'; }).join('') : '<div class="msg jv">' + help() + '</div>';
+    box.innerHTML = items.length ? items.map(function (m, i) { return '<div class="msg ' + (m.u ? 'me' : 'jv') + '">' + (m.u ? esc(m.x) : esc(m.x).replace(/&lt;br&gt;/g, '<br>')) + (m.a && i >= items.length - 6 ? '<div class="acts">' + m.a.map(function (b, j) { return b.u ? '<a class="chip act" href="' + esc(b.u) + '" target="_blank" rel="noopener">' + esc(b.l) + '</a>' : '<button class="chip act" data-act="' + (S.chat.length - items.length + i) + ':' + j + '">' + esc(b.l) + '</button>'; }).join('') + '</div>' : '') + '</div>'; }).join('') : '<div class="msg jv">' + help() + '</div>';
     box.scrollTop = box.scrollHeight;
   }
   function vTalk() {
@@ -343,11 +516,28 @@
     return '<section class="pg"><h1>Today <small>' + new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }) + '</small></h1>' +
       '<div class="stats"><div><b>' + (sl ? sl.h + 'h' : '—') + '</b><span>sleep</span></div><div><b>' + (mood ? mood.score + '/10' : '—') + '</b><span>mood</span></div><div><b>' + w + '/' + S.waterGoal + '</b><span>water</span></div><div><b>' + lkr(S.spend.filter(function (s) { return s.t >= dayStart(); }).reduce(function (a, s) { return a + s.amt; }, 0)).replace('Rs ', '') + '</b><span>spent</span></div></div>' +
       '<h2>Prayers</h2><div class="pray">' + PRAYERS.map(function (p) { return '<button class="pp' + (pd[p] ? ' on' : '') + '" data-pray="' + p + '">' + cap(p) + '</button>'; }).join('') + '</div>' +
-      '<h2>Habits</h2><div class="list">' + todayHabits().map(function (x) { var st = streak(function (dd) { return S.hlog[dd] && S.hlog[dd][x.h.id]; }); return '<button class="li chk' + (x.done ? ' on' : '') + '" data-habit="' + x.h.id + '"><i></i><span>' + esc(x.h.icon + ' ' + x.h.name) + '</span><em>' + (st ? '🔥 ' + st : '') + '</em></button>'; }).join('') +
+      '<h2>Habits <a href="#habits" class="mini">🔥 ' + bigStreak() + ' · open tracker →</a></h2><div class="list">' + todayHabits().map(function (x) { var st = hStreak(x.h.id); return '<button class="li chk' + (x.done ? ' on' : '') + '" data-habit="' + x.h.id + '"><i></i><span>' + esc(x.h.icon + ' ' + x.h.name) + '</span><em>' + (st ? '🔥 ' + st : '') + '</em></button>'; }).join('') +
       '<button class="li" data-water="1"><i class="plus">+</i><span>💧 Glass of water</span><em>' + w + '</em></button></div>' +
       '<h2>Reminders</h2><div class="list">' + (up.length ? up.slice(0, 12).map(function (x) { return '<div class="li"><span>' + esc(x.r.text) + '<small>' + (x.r.recur ? recurTxt(x.r.recur) + ' · next ' + fmtD(x.t) : when(x.t)) + '</small></span><button class="x" data-unrem="' + x.r.id + '">✕</button></div>'; }).join('') : '<p class="mut">None. Say “remind me to … at …”.</p>') + '</div>' +
       '<h2>Tasks</h2><div class="list">' + (open.length ? open.map(function (t) { var od = t.due && t.due < dayStart(); return '<div class="li"><button class="ck" data-task="' + t.id + '"></button><span>' + esc(t.text) + (t.due ? '<small class="' + (od ? 'red' : '') + '">' + (od ? 'overdue · ' : 'due ') + fmtD(t.due) + '</small>' : '') + '</span><button class="x" data-deltask="' + t.id + '">✕</button></div>'; }).join('') : '<p class="mut">Clear. Say “add task …”.</p>') +
       doneToday.map(function (t) { return '<div class="li done"><button class="ck on" data-untask="' + t.id + '"></button><span>' + esc(t.text) + '</span></div>'; }).join('') + '</div></section>';
+  }
+  function vHabits() {
+    var d = dkey(), lv = level(), st = bigStreak(), done = S.habits.filter(function (h) { return habitDoneOn(h.id, d); }).length, tot = S.habits.length;
+    var wk = [], t0 = dayStart() - 6 * DAY; for (var i = 0; i < 7; i++) { var dk = dkey(t0 + i * DAY); wk.push({ l: new Date(t0 + i * DAY).toLocaleDateString([], { weekday: 'narrow' }), on: anyDone(dk), fz: !!S.frozen[dk], today: i === 6 }); }
+    var ring = tot ? done / tot : 0, C = 2 * Math.PI * 52;
+    var heat = ''; var hs = dayStart() - 69 * DAY; for (var j = 0; j < 70; j++) { var hk = dkey(hs + j * DAY), n = S.habits.filter(function (h) { return habitDoneOn(h.id, hk); }).length; heat += '<i class="h' + (n ? Math.min(4, Math.ceil(n / Math.max(1, tot) * 4)) : 0) + (S.frozen[hk] ? ' fz' : '') + '" title="' + hk + '"></i>'; }
+    return '<section class="pg hab"><div class="hhead"><div class="streakbig' + (anyDone(d) ? ' lit' : '') + '"><span class="fl">🔥</span><b>' + st + '</b><small>day streak</small></div>' +
+      '<div class="lvl"><div class="lvt"><b>Level ' + lv.l + '</b><span>' + league() + ' league</span></div><div class="pb xpb"><i style="width:' + lv.pct + '%"></i></div><small>' + S.xp + ' / ' + lv.next + ' XP · 🧊 ' + S.freezes + ' freeze' + (S.freezes === 1 ? '' : 's') + '</small></div></div>' +
+      '<div class="week">' + wk.map(function (w) { return '<div class="wd' + (w.on ? ' on' : w.fz ? ' fz' : '') + (w.today ? ' td' : '') + '"><span>' + w.l + '</span><i>' + (w.on ? '🔥' : w.fz ? '🧊' : '') + '</i></div>'; }).join('') + '</div>' +
+      '<div class="goalring"><svg viewBox="0 0 120 120"><circle cx="60" cy="60" r="52" class="gr0"/><circle cx="60" cy="60" r="52" class="gr1" stroke-dasharray="' + C + '" stroke-dashoffset="' + (C * (1 - ring)) + '"/></svg><div><b>' + done + '/' + tot + '</b><small>' + (tot && done === tot ? 'Perfect day! +20 XP bonus' : 'today · finish all for +20 XP') + '</small></div></div>' +
+      '<div class="hlist">' + S.habits.map(function (h) { var on = habitDoneOn(h.id, d), hsx = hStreak(h.id), best = hBest(h.id);
+        var dots = ''; for (var k = 6; k >= 0; k--) dots += '<i class="' + (habitDoneOn(h.id, dkey(Date.now() - k * DAY)) ? 'on' : '') + '"></i>';
+        var rem = S.rems.find(function (r) { return r.habit === h.id && !r.off; });
+        return '<div class="hcard' + (on ? ' on' : '') + '"><button class="hbtn" data-habit="' + h.id + '" aria-label="Done ' + esc(h.name) + '">' + (on ? '✓' : h.icon) + '</button><div class="hinfo"><b>' + esc(h.name) + '</b><small>🔥 ' + hsx + ' · best ' + best + (rem ? ' · ⏰ ' + fmtT(new Date(2000, 0, 1, rem.recur.h, rem.recur.m)) : '') + '</small><div class="dots">' + dots + '</div></div><button class="x" data-delhabit="' + h.id + '">✕</button></div>'; }).join('') + '</div>' +
+      '<form id="hf" class="row hadd"><input id="hin" autocomplete="off" placeholder="New habit, e.g. meditate at 7am"><button class="send">+</button></form>' +
+      '<h2>Last 10 weeks</h2><div class="heat">' + heat + '</div>' +
+      '<p class="mut small">+10 XP per habit, +5 for the first of the day, +20 for a perfect day. Earn a 🧊 streak freeze at 7, 14, 30, 50, 100 and 365 days (hold max 2); one is used automatically if you miss a day. I nudge you at ' + fmtT(new Date(2000, 0, 1, S.nudgeH, 0)) + ' if your streak is at risk (change in Settings).</p></section>';
   }
   function bars(vals, max, labels, fmt) {
     return '<div class="bars">' + vals.map(function (v, i) { return '<div class="bar"><i style="height:' + (v == null ? 0 : Math.max(4, Math.min(100, v / max * 100))) + '%"></i><em>' + (v == null ? '' : fmt(v)) + '</em><span>' + labels[i] + '</span></div>'; }).join('') + '</div>';
@@ -380,25 +570,58 @@
       '<li>Tap <b>+</b> and subscribe to this private topic:<div class="topic"><code id="topic">' + S.topic + '</code><button class="chip" id="copy">Copy</button></div></li>' +
       '<li>Tap <b>Send test</b> below. When it arrives, you are done.</li></ol>' +
       '<div class="row2"><button class="btn" id="test">Send test</button><button class="btn ghost" id="pushok">' + (S.pushOn ? 'Turn off' : 'It arrived ✓') + '</button></div><p class="mut small">Status: <span id="pushst">—</span>. Keep the topic secret: anyone who knows it can read your reminder texts. Recurring reminders are queued 3 days ahead, and JARVIS tops them up whenever you open it.</p></div>' +
-      '<div class="card"><h3>Voice</h3><label class="sw"><input type="checkbox" id="vo"' + (S.voice ? ' checked' : '') + '> JARVIS speaks replies</label>' +
+      '<div class="card"><h3>Connected apps</h3><p class="mut">Gmail, WhatsApp, Keep, Calendar, phone, Maps, YouTube and Spotify work through your phone\'s own apps, so there are no logins and nothing to pay. JARVIS prepares the email, message, note or event and you tap send.</p>' +
+      '<div class="apps">' + [['Gmail', 'https://mail.google.com/'], ['WhatsApp', 'https://wa.me/'], ['Keep', 'https://keep.google.com/'], ['Calendar', 'https://calendar.google.com/'], ['Maps', 'https://www.google.com/maps'], ['YouTube', 'https://www.youtube.com/']].map(function (a) { return '<a class="chip" href="' + a[1] + '" target="_blank" rel="noopener">' + a[0] + ' ✓</a>'; }).join('') + '</div></div>' +
+      '<div class="card"><h3>Contacts <b>' + S.contacts.length + '</b></h3><p class="mut">So "WhatsApp mum" and "call Ushan" go straight to the right person. Stored on this phone only.</p><div class="list">' + S.contacts.map(function (c) { return '<div class="li"><span>' + esc(c.name) + (c.alias && c.alias.length ? ' <small>also "' + esc(c.alias.join('", "')) + '"</small>' : '') + '<small>' + esc([c.phone, c.email].filter(Boolean).join(' · ')) + '</small></span><button class="x" data-delcontact="' + c.id + '">✕</button></div>'; }).join('') + '</div><button class="btn" id="addc">+ Add from phone contacts</button></div>' +
+      '<div class="card"><h3>Habit nudge</h3><label>Streak-at-risk alert <select id="nh"><option value="">Off</option>' + [18, 19, 20, 21, 22].map(function (h) { return '<option value="' + h + '"' + (S.nudgeH === h ? ' selected' : '') + '>' + fmtT(new Date(2000, 0, 1, h, 0)) + '</option>'; }).join('') + '</select></label></div>' +
+      '<div class="card"><h3>Voice</h3><label>My accent <select id="lg">' + [['en-GB', 'English (UK)'], ['en-IN', 'English (India/Sri Lanka)'], ['en-US', 'English (US)']].map(function (o) { return '<option value="' + o[0] + '"' + (S.lang === o[0] ? ' selected' : '') + '>' + o[1] + '</option>'; }).join('') + '</select></label><label class="sw"><input type="checkbox" id="cv"' + (S.convo ? ' checked' : '') + '> Listen again when JARVIS asks a question</label><label class="sw"><input type="checkbox" id="vo"' + (S.voice ? ' checked' : '') + '> JARVIS speaks replies</label>' +
       '<label>Voice <select id="vn"><option value="">Auto (British)</option>' + vs.map(function (v) { return '<option' + (v.name === S.voiceName ? ' selected' : '') + '>' + esc(v.name) + '</option>'; }).join('') + '</select></label>' +
       '<label>Speed <input type="range" id="vr" min="0.7" max="1.4" step="0.05" value="' + S.rate + '"></label><button class="btn ghost" id="vt">Test voice</button></div>' +
       '<div class="card"><h3>About you</h3><label>JARVIS calls you <select id="ti">' + ['Sir', 'Boss', 'Akmal', 'Chief'].map(function (x) { return '<option' + (x === S.title ? ' selected' : '') + '>' + x + '</option>'; }).join('') + '</select></label>' +
       '<label>Water goal (glasses) <input type="number" id="wg" min="1" max="20" value="' + S.waterGoal + '"></label><label>Weekly budget (Rs, 0 = none) <input type="number" id="bg" min="0" step="500" value="' + (S.budget || 0) + '"></label>' +
       '<label>Notifications while open <button class="chip" id="np">' + (window.Notification ? Notification.permission : 'n/a') + '</button></label></div>' +
       '<div class="card"><h3>Backup</h3><p class="mut">Everything is stored only on this phone. Export a backup now and then.</p><div class="row2"><button class="btn" id="exp">Export</button><label class="btn ghost">Import<input type="file" id="imp" accept=".json,application/json" hidden></label></div>' +
-      '<button class="btn danger" id="wipe">Erase all data</button></div><p class="mut small c">JARVIS v1 · free · no AI fees · works offline</p></section>';
+      '<button class="btn danger" id="wipe">Erase all data</button></div><p class="mut small c">JARVIS v2 · free · no AI fees · works offline</p></section>';
   }
 
+  function doAct(key) {
+    var p = key.split(':'), m = S.chat[+p[0]], a = m && m.a && m.a[+p[1]]; if (!a) return;
+    if (a.say) return handle(a.say);
+    if (a.share) { shareNote(a.share.split('\n')[0], a.share.split('\n').slice(1).join('\n')).then(function (ok) { if (!ok) { navigator.clipboard && navigator.clipboard.writeText(a.share.split('\n').slice(1).join('\n')); window.open('https://keep.google.com/', '_blank', 'noopener'); toast('Copied. Paste it into a new Keep note.'); } }); return; }
+    if (a.pick) {
+      var kind = a.pick.split(':')[0], rest = a.pick.slice(kind.length + 1), nm = rest.split('|')[0], body = rest.split('|')[1] || '';
+      pickContact(nm).then(function (c) { if (!c || !c.phone) return; render();
+        if (kind === 'call') location.href = 'tel:' + c.phone; else window.open('https://wa.me/' + waNum(c.phone) + '?text=' + encodeURIComponent(body), '_blank', 'noopener'); });
+    }
+  }
+  /* Android Chrome Contact Picker: one tap, nothing leaves the phone */
+  function pickContact(alias) {
+    if (!('contacts' in navigator && 'select' in navigator.contacts)) {
+      var nm = alias || prompt('Contact name?'); if (!nm) return Promise.resolve(null);
+      var ph = prompt('Phone number for ' + nm + ' (e.g. 0771234567)'); if (!ph) return Promise.resolve(null);
+      return Promise.resolve(storeContact(nm, ph, null, alias));
+    }
+    return navigator.contacts.select(['name', 'tel', 'email'], { multiple: false }).then(function (r) {
+      if (!r || !r[0]) return null; var c = r[0];
+      return storeContact((c.name && c.name[0]) || alias || 'Contact', c.tel && c.tel[0], c.email && c.email[0], alias);
+    }, function () { return null; });
+  }
+  function storeContact(name, phone, email, alias) {
+    var x = S.contacts.find(function (c) { return c.name.toLowerCase() === String(name).toLowerCase(); });
+    if (!x) { x = { id: uid(), name: name, alias: [] }; S.contacts.push(x); }
+    if (phone) x.phone = String(phone).replace(/[^\d+]/g, ''); if (email) x.email = email;
+    alias = (alias || '').toLowerCase().trim(); x.alias = x.alias || []; if (alias && alias !== name.toLowerCase() && x.alias.indexOf(alias) < 0) x.alias.push(alias);
+    save(); return x;
+  }
   function render() {
     var old = $('#app'), app = document.createElement('main'); app.id = 'app'; if (view === 'talk') app.className = 't';
-    app.innerHTML = view === 'today' ? vToday() : view === 'life' ? vLife() : view === 'settings' ? vSettings() : vTalk();
+    app.innerHTML = view === 'habits' ? vHabits() : view === 'today' ? vToday() : view === 'life' ? vLife() : view === 'settings' ? vSettings() : vTalk();
     old.parentNode.replaceChild(app, old);
     document.querySelectorAll('nav a').forEach(function (a) { a.classList.toggle('on', a.getAttribute('href') === '#' + view); });
     if (view === 'talk') { renderChat(); tick(); }
     bind(app);
   }
-  function go() { view = (location.hash || '#talk').slice(1) || 'talk'; if (['talk', 'today', 'life', 'settings'].indexOf(view) < 0) view = 'talk'; render(); }
+  function go() { view = (location.hash || '#talk').slice(1) || 'talk'; if (['talk', 'today', 'habits', 'life', 'settings'].indexOf(view) < 0) view = 'talk'; render(); }
 
   function bind(app) {
     app.addEventListener('click', function (e) {
@@ -407,7 +630,11 @@
       if (b.id === 'mic') return listen();
       if (ds.say) { if (view !== 'talk') location.hash = '#talk'; setTimeout(function () { handle(ds.say); }, 30); return; }
       if (ds.pray) { var d = dkey(); S.pray[d] = S.pray[d] || {}; S.pray[d][ds.pray] = S.pray[d][ds.pray] ? 0 : 1; }
-      else if (ds.habit) { var d2 = dkey(); S.hlog[d2] = S.hlog[d2] || {}; S.hlog[d2][ds.habit] = S.hlog[d2][ds.habit] ? 0 : 1; if (S.hlog[d2][ds.habit] && navigator.vibrate) navigator.vibrate(30); }
+      else if (ds.habit) { setHabit(ds.habit, !habitDoneOn(ds.habit, dkey())); }
+      else if (ds.delhabit) { var hh = S.habits.find(function (x) { return x.id === ds.delhabit; }); if (!hh || !confirm('Stop tracking ' + hh.name + '? Its history is kept.')) return; S.habits = S.habits.filter(function (x) { return x !== hh; }); S.rems = S.rems.filter(function (q) { return q.habit !== hh.id; }); syncPush(); }
+      else if (ds.act) { doAct(ds.act); return; }
+      else if (ds.delcontact) { S.contacts = S.contacts.filter(function (x) { return x.id !== ds.delcontact; }); }
+      else if (b.id === 'addc') { pickContact(null).then(function (c) { if (c) { toast('Saved ' + c.name); render(); } }); return; }
       else if (ds.water) { S.water[dkey()] = (S.water[dkey()] || 0) + 1; }
       else if (ds.unrem) { var r = S.rems.find(function (x) { return x.id === ds.unrem; }); if (r) r.off = true; syncPush(); }
       else if (ds.task) { var t = S.tasks.find(function (x) { return x.id === ds.task; }); if (t) t.done = Date.now(); if (navigator.vibrate) navigator.vibrate(30); }
@@ -429,6 +656,7 @@
     app.addEventListener('change', function (e) {
       var id = e.target.id, v = e.target.value;
       if (id === 'vo') S.voice = e.target.checked; else if (id === 'vn') S.voiceName = v; else if (id === 'vr') S.rate = +v;
+      else if (id === 'lg') S.lang = v; else if (id === 'cv') S.convo = e.target.checked; else if (id === 'nh') { S.nudgeH = v === '' ? null : +v; syncPush(); }
       else if (id === 'ti') S.title = v; else if (id === 'wg') S.waterGoal = Math.max(1, +v || 8); else if (id === 'bg') S.budget = Math.max(0, +v || 0);
       else if (id === 'imp') {
         var f = e.target.files[0]; if (!f) return;
@@ -437,6 +665,8 @@
       } else return;
       save();
     });
+    var hf = $('#hf', app);
+    if (hf) hf.addEventListener('submit', function (e) { e.preventDefault(); var v = $('#hin').value.trim(); if (!v) return; var r = JP.parse('new habit ' + v); act(r.intent === 'addHabit' ? r : { intent: 'addHabit', name: v, h: null }, v); save(); syncPush(); render(); toast('Habit added'); });
     var f = $('#f', app);
     if (f) f.addEventListener('submit', function (e) { e.preventDefault(); var v = $('#inp').value.trim(); if (v) { $('#inp').value = ''; handle(v); } });
     if (view === 'settings') updPushBadge(0);
@@ -445,14 +675,16 @@
   /* ---------- boot ---------- */
   load();
   if (synth) { loadVoices(); synth.onvoiceschanged = function () { loadVoices(); if (view === 'settings') render(); }; }
+  applyFreezes(); save();
   window.addEventListener('hashchange', go);
   go();
   if (!S.onboard) { S.onboard = true; S.chat = []; say('Hello. I am JARVIS, your personal assistant. I will keep your reminders, tasks, habits, prayers, sleep, mood, spending, journal and goals. Everything stays on this phone and costs nothing. Tap the reactor and speak, or type below. First, set up phone alerts in Settings so my reminders reach you when I am closed. Say "help" any time.'); }
+  if (S.freezeMsg) { var fm = S.freezeMsg; S.freezeMsg = ''; setTimeout(function () { say(fm); }, 300); }
   else if (S.lastBrief !== dkey() && new Date().getHours() >= 5) { S.lastBrief = dkey(); save(); setTimeout(function () { say(briefing()); }, 400); }
   setInterval(tick, 15e3);
   syncPush(); setInterval(syncPush, 10 * 60e3);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) { tick(); syncPush(); } });
   window.addEventListener('online', syncPush);
   if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
-  window.JV = { handle: handle, S: function () { return S; } };
+  window.JV = { handle: handle, S: function () { return S; }, setHabit: setHabit, bigStreak: bigStreak };
 })();

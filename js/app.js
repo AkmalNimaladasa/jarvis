@@ -20,12 +20,13 @@
   function cap(s) { return s ? s[0].toUpperCase() + s.slice(1) : s; }
 
   /* ---------- state ---------- */
-  var DEF = { name: '', title: 'Sir', chat: [], rems: [], tasks: [], habits: [{ id: 'gym', name: 'Gym', icon: '🏋️' }, { id: 'read', name: 'Read 20 min', icon: '📖' }, { id: 'quran', name: 'Quran', icon: '📗' }], hlog: {}, water: {}, waterGoal: 8, pray: {}, mood: [], sleep: [], spend: [], journal: [], goals: [], topic: '', sent: {}, voice: true, rate: 1, voiceName: '', budget: 0, lastBrief: '', onboard: false, contacts: [], xp: 0, freezes: 1, frozen: {}, nudgeH: 20, lang: 'en-GB', convo: true, mailApp: 'gmail', lastFired: null, gcid: '', gmail: '', neural: false, fx: true, kvoice: 'bm_george', kspeed: 1.05 };
+  var DEF = { name: '', title: 'Sir', chat: [], rems: [], tasks: [], habits: [{ id: 'gym', name: 'Gym', icon: '🏋️' }, { id: 'read', name: 'Read 20 min', icon: '📖' }, { id: 'quran', name: 'Quran', icon: '📗' }], hlog: {}, water: {}, waterGoal: 8, pray: {}, mood: [], sleep: [], spend: [], journal: [], goals: [], topic: '', sent: {}, voice: true, rate: 1, voiceName: '', budget: 0, lastBrief: '', onboard: false, contacts: [], xp: 0, freezes: 1, frozen: {}, nudgeH: 20, lang: 'en-GB', convo: true, mailApp: 'gmail', lastFired: null, gcid: '', gmail: '', neural: false, fx: true, kvoice: 'bm_george', kspeed: 1.05, ai: { provider: 'gemini', key: '', model: '', base: '', mode: 'smart' }, facts: [] };
   var S;
   function load() {
     var raw = null; try { raw = JSON.parse(localStorage.getItem(KEY)); } catch (e) { raw = null; }
     S = Object.assign(JSON.parse(JSON.stringify(DEF)), raw && typeof raw === 'object' ? raw : {});
-    ['chat', 'rems', 'tasks', 'habits', 'mood', 'sleep', 'spend', 'journal', 'goals', 'contacts'].forEach(function (k) { if (!Array.isArray(S[k])) S[k] = []; });
+    ['chat', 'rems', 'tasks', 'habits', 'mood', 'sleep', 'spend', 'journal', 'goals', 'contacts', 'facts'].forEach(function (k) { if (!Array.isArray(S[k])) S[k] = []; });
+    if (!S.ai || typeof S.ai !== 'object') S.ai = { provider: 'gemini', key: '', model: '', base: '', mode: 'smart' };
     ['hlog', 'water', 'pray', 'sent', 'frozen'].forEach(function (k) { if (!S[k] || typeof S[k] !== 'object' || Array.isArray(S[k])) S[k] = {}; });
     if (!S.topic) S.topic = 'jarvis-' + Array.from(crypto.getRandomValues(new Uint8Array(12))).map(function (b) { return (b % 36).toString(36); }).join('');
   }
@@ -46,7 +47,7 @@
   var kw = null, kReady = false, kPct = 0, kQueue = [], kPlaying = false, kGen = 0, kId = 0, kSrc = null, kCb = {};
   function kInit() {
     if (kw || !window.Worker) return;
-    try { kw = new Worker('js/tts-worker.js?v=4', { type: 'module' }); } catch (e) { kw = null; return; }
+    try { kw = new Worker('js/tts-worker.js?v=5', { type: 'module' }); } catch (e) { kw = null; return; }
     kw.onmessage = function (e) {
       var d = e.data;
       if (d.type === 'progress') { kPct = d.pct; var el = $('#kst'); if (el) el.textContent = 'downloading ' + kPct + '%'; }
@@ -397,7 +398,14 @@
   }
   function mailLine(m, i) { return (i + 1) + '. ' + m.from + ': ' + m.subject; }
   function gRun(r, text) {
-    var now = Date.now(); acts = null;
+    acts = null; setLive('Working…'); document.body.classList.add('thinking');
+    gExec(r, text).then(function (out) {
+      document.body.classList.remove('thinking'); setLive('');
+      save(); render(); if (pend && S.convo) relisten = true; say(out, false, false, acts);
+    });
+  }
+  function gExec(r, text) {
+    var now = Date.now();
     var p;
     switch (r.intent) {
       case 'greet': case 'briefing':
@@ -454,13 +462,96 @@
         p = JG.tasks(null).then(function (ts) { var loc = S.tasks.filter(function (t) { return !t.done; }).map(function (t) { return t.text.toLowerCase(); }); var all = ts.map(function (t) { return t.title; }).filter(function (t) { return loc.indexOf(t.toLowerCase()) < 0; }).concat(S.tasks.filter(function (t) { return !t.done; }).map(function (t) { return t.text; }));
           return all.length ? 'Open tasks: ' + all.map(function (t, i) { return (i + 1) + '. ' + t; }).join('; ') + '.' : 'Your list is clear, ' + T() + '.'; }); break;
     }
-    setLive('Working…'); document.body.classList.add('thinking');
-    p.then(function (out) { return out; }, function (e) {
-      if (e && e.auth) { acts = [{ l: '🔑 Connect Google', g: 1, retry: text }]; return 'I need you to sign in to Google first, ' + T() + '. Tap Connect and I will carry on.'; }
+    if (!p) return Promise.resolve(act(r, text));
+    return p.then(function (out) { return out; }, function (e) {
+      if (e && e.auth) { acts = (acts || []).concat([{ l: '🔑 Connect Google', g: 1, retry: text }]); return 'I need you to sign in to Google first, ' + T() + '. Tap Connect and I will carry on.'; }
       return 'Google returned an error, ' + T() + ': ' + (e && e.message || e);
-    }).then(function (out) {
+    });
+  }
+
+  /* ---------- AI brain: chatbot-level understanding, drives the same actions ---------- */
+  function aiOn() { return !!(S.ai && S.ai.key) && navigator.onLine; }
+  var LOCAL_OK = ['stopAlarm', 'snooze', 'undo', 'water', 'pray', 'sleep', 'spend', 'habitDone', 'streak', 'listRems', 'listTasks', 'time', 'briefing', 'review', 'checkMail', 'mailRead', 'mailMark', 'listContacts', 'listGoals', 'open', 'greet', 'thanks', 'hear', 'spendQ', 'calQ', 'listQ'];
+  function useLocal(r) {
+    if (!aiOn()) return true;
+    if (S.ai.mode === 'always') return ['stopAlarm', 'snooze', 'undo'].indexOf(r.intent) >= 0;
+    return LOCAL_OK.indexOf(r.intent) >= 0 && !r.fuzzy && !r.guessed;
+  }
+  function aiCtx() {
+    var d = new Date(), tz = Intl.DateTimeFormat().resolvedOptions().timeZone;
+    var lines = ['Now: ' + d.toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' }) + ', ' + ('0' + d.getHours()).slice(-2) + ':' + ('0' + d.getMinutes()).slice(-2) + ' (' + tz + ', ISO date ' + dkey() + ')'];
+    if (S.facts.length) lines.push('Known facts about the user: ' + S.facts.slice(-40).join(' | '));
+    lines.push('Habits: ' + (S.habits.map(function (h) { return h.name + (habitDoneOn(h.id, dkey()) ? ' (done today, ' : ' (not done, ') + hStreak(h.id) + 'd streak)'; }).join(', ') || 'none') + '. Overall streak ' + bigStreak() + ' days, level ' + level().l + ', ' + S.xp + ' XP.');
+    var ot = S.tasks.filter(function (t) { return !t.done; }); lines.push('Open tasks: ' + (ot.slice(0, 12).map(function (t) { return t.text + (t.due ? ' (due ' + dkey(t.due) + ')' : ''); }).join('; ') || 'none'));
+    var rs = S.rems.filter(function (q) { return !q.off; }).map(function (q) { return { q: q, t: nextOcc(q) }; }).filter(function (x) { return x.t; }).sort(function (a, b) { return a.t - b.t; });
+    lines.push('Upcoming reminders: ' + (rs.slice(0, 10).map(function (x) { return x.q.text + ' ' + (x.q.recur ? recurTxt(x.q.recur) : when(x.t)) + (x.q.alarm ? ' [alarm]' : ''); }).join('; ') || 'none'));
+    var pd = S.pray[dkey()] || {}; lines.push('Prayers logged today: ' + (PRAYERS.filter(function (k) { return pd[k]; }).join(', ') || 'none') + '. Water ' + (S.water[dkey()] || 0) + '/' + S.waterGoal + '. Spent this week ' + lkr(weekStats(0).spend) + '.');
+    var gl = S.goals.filter(function (g) { return !g.done; }); if (gl.length) lines.push('Goals: ' + gl.map(function (g) { return g.text + ' ' + (g.pct || 0) + '%'; }).join('; '));
+    if (S.contacts.length) lines.push('Saved contacts: ' + S.contacts.map(function (c) { return c.name; }).join(', '));
+    lines.push('Google (Gmail/Calendar/Tasks): ' + (S.gcid && window.JG && JG.ready() ? 'connected as ' + S.gmail : S.gcid ? 'set up but signed out' : 'not connected (email/calendar actions will open the apps instead)'));
+    var lm = S.lastMailFrom; if (lm) lines.push('Last email read: from ' + lm.name + ', subject "' + lm.subject + '"');
+    return { title: T(), name: S.name, text: lines.join('\n') };
+  }
+  function tsOf(v) { if (v == null || v === '') return null; if (typeof v === 'number') return v; var m = String(v).match(/^(\d{4})-(\d{2})-(\d{2})(?:[T ](\d{1,2}):(\d{2}))?/); if (!m) { var t = Date.parse(v); return isNaN(t) ? null : t; } return new Date(+m[1], +m[2] - 1, +m[3], m[4] ? +m[4] : 9, m[5] ? +m[5] : 0).getTime(); }
+  /* convert an AI action into the internal intent shape */
+  function fromAI(a) {
+    var r = Object.assign({}, a, { intent: a.type || a.intent }); delete r.type;
+    if (r.intent === 'reminder') {
+      r.at = tsOf(a.at); if (!r.at) return null;
+      if (a.recur && a.recur.t) { var dt = new Date(r.at); r.recur = { t: a.recur.t, h: dt.getHours(), m: dt.getMinutes() }; if (a.recur.t === 'weekly') r.recur.dow = a.recur.dow != null ? +a.recur.dow : dt.getDay(); if (a.recur.t === 'hourly') r.recur.n = +a.recur.n || 1;
+        if (r.recur.t !== 'hourly') { var occ = JP.occurrences({ at: dayStart(), recur: r.recur }, Date.now() + 30e3, Date.now() + 8 * DAY); if (occ[0]) r.at = occ[0]; } }
+      else r.recur = null;
+      r.text = a.text || (a.alarm ? 'Alarm' : 'Reminder'); r.alarm = !!a.alarm;
+    }
+    if (r.intent === 'task') { r.due = tsOf(a.due); r.text = a.text; }
+    if (r.intent === 'calendar') { r.at = tsOf(a.at); r.hasTime = a.hasTime != null ? !!a.hasTime : /T\d/.test(String(a.at)); if (!r.at) return null; }
+    if (r.intent === 'goal') r.by = tsOf(a.by);
+    if (r.intent === 'spend') { r.amt = +a.amt; r.note = a.note || 'Misc'; r.cat = a.cat || JP.category(String(a.note || '')); }
+    if (r.intent === 'sleep') r.hours = +a.hours;
+    if (r.intent === 'mood') r.score = Math.max(1, Math.min(10, +a.score || 5));
+    if (r.intent === 'water') r.n = +a.n || 1;
+    if (r.intent === 'snooze') r.mins = +a.mins || 10;
+    if (r.intent === 'pray') r.which = (a.which || []).map(function (x) { return String(x).toLowerCase(); }).filter(function (x) { return PRAYERS.indexOf(x) >= 0; });
+    if (r.intent === 'addHabit') { r.h = a.h != null ? +a.h : null; r.m = +a.m || 0; }
+    if (r.intent === 'goalProg') r.pct = Math.min(100, +a.pct || 0);
+    if (r.intent === 'spendQ') r.range = a.range || 'week';
+    if (r.intent === 'whatsapp') r.body = a.body || '';
+    return r;
+  }
+  var MUT = ['reminder', 'cancelRem', 'task', 'done', 'addHabit', 'habitDone', 'delHabit', 'spend', 'sleep', 'mood', 'journal', 'water', 'pray', 'goal', 'goalProg', 'contact', 'remember', 'snooze', 'keep', 'calendar'];
+  function runAction(r, text) {
+    if (r.intent === 'remember') { if (r.fact) { S.facts.push(String(r.fact).slice(0, 200)); if (S.facts.length > 60) S.facts = S.facts.slice(-60); } return Promise.resolve(''); }
+    if (r.intent === 'unknown' || !r.intent) return Promise.resolve('');
+    if (G_INT.indexOf(r.intent) >= 0 && S.gcid && window.JG && (JG.ready() || ['greet', 'briefing', 'task', 'listTasks'].indexOf(r.intent) < 0)) return gExec(r, text);
+    try { return Promise.resolve(act(r, text)); } catch (e) { return Promise.resolve('That failed: ' + e.message); }
+  }
+  var FETCH = ['checkMail', 'mailQ', 'mailRead', 'calQ', 'listQ', 'listTasks', 'listRems', 'spendQ', 'listGoals', 'streak', 'briefing', 'review', 'listContacts'];
+  function aiHandle(text, fallback) {
+    acts = null; setLive('Thinking…'); document.body.classList.add('thinking');
+    var hist = S.chat.slice(0, -1).slice(-10), ctx = aiCtx();
+    JA.ask(S.ai, text, ctx, hist).then(function (o) {
+      var rs = o.actions.map(fromAI).filter(Boolean).slice(0, 5), outs = [], allActs = [];
+      if (rs.some(function (r) { return MUT.indexOf(r.intent) >= 0; })) lastSnap = JSON.stringify(Object.assign({}, S, { chat: undefined }));
+      var chain = Promise.resolve();
+      rs.forEach(function (r) { chain = chain.then(function () { acts = null; return runAction(r, text); }).then(function (out) { if (out) outs.push(out); if (acts) allActs = allActs.concat(acts); }); });
+      return chain.then(function () {
+        acts = allActs.length ? allActs : null;
+        // one data lookup -> let the AI phrase a natural answer to the actual question
+        if (rs.length === 1 && FETCH.indexOf(rs[0].intent) >= 0 && outs[0] && !/sign in to Google|error/i.test(outs[0]) && !/^(briefing|review)$/.test(rs[0].intent)) return JA.answer(S.ai, text, outs[0], ctx).catch(function () { return outs[0]; });
+        var lead = (o.reply || '').trim();
+        if (!rs.length) return lead || 'Very good, ' + T() + '.';
+        return (outs.length && lead && !/^(done|ok|okay|certainly|of course|right away)[,.! ]/i.test(lead) && lead.length < 140 && outs.join(' ').indexOf(lead) < 0 ? lead + ' ' : '') + outs.join(' ');
+      }).then(function (out) {
+        document.body.classList.remove('thinking'); setLive('');
+        if (o.ask && !rs.length && S.convo) relisten = true;
+        save(); render(); say(out, false, false, acts);
+        if (rs.some(function (r) { return ['reminder', 'cancelRem', 'snooze', 'habitDone', 'addHabit', 'delHabit', 'done'].indexOf(r.intent) >= 0; })) syncPush();
+      });
+    }).catch(function (e) {
       document.body.classList.remove('thinking'); setLive('');
-      save(); render(); if (pend && S.convo) relisten = true; say(out, false, false, acts);
+      var msg = e && e.status === 429 ? 'AI quota reached for now' : e && (e.status === 400 || e.status === 401 || e.status === 403) ? 'AI key problem (' + e.message.slice(0, 80) + ')' : 'AI unreachable';
+      var out; try { out = fallback(); } catch (er) { out = ''; }
+      save(); render(); say((out || 'I did not catch that, ' + T() + '.') + ' [' + msg + ', used offline mode]', false, false, acts);
     });
   }
   function help() {
@@ -470,6 +561,7 @@
       '• "Journal: …", "prayed fajr and dhuhr", "drank 2 glasses of water", "went to the gym"<br>' +
       '• "New goal: run a 10k by March", "goal 10k to 40%"<br>• "Briefing", "weekly review", "cancel reminder call mum"<br>' +
       '• Alarms: "wake me up at 5:30", "alarm every weekday at 6am", "snooze", "stop"<br>• Habits: "new habit meditate every day at 7am", "done meditate", "my streaks"<br>' +
+      '• With the AI brain on (Settings), just talk normally: questions, advice, plans, or several things at once.<br>' +
       '• Apps: "WhatsApp mum saying I\'m on my way", "email Ushan about the deck", "check my email", "add milk to my shopping list", "meeting with Sahan tomorrow at 3", "call mum", "navigate to Galle Face", "play Surah Rahman"<br>• Mistake? Say "undo".';
   }
 
@@ -494,7 +586,8 @@
       if (/^(no|cancel|don't|stop|never ?mind)/i.test(text)) { say('Draft discarded, ' + T() + '.'); return; }
     }
     var dm = JP.norm(text).match(/^delete event (\S+)$/); if (dm && window.JG) { JG.delEvent(dm[1]).then(function () { say('Event removed, ' + T() + '.'); }, function (e) { say('Could not remove it: ' + e.message); }); return; }
-    pend = null; acts = null;
+    var hadPend = pend; pend = null; acts = null;
+    if (!useLocal(r) && !(hadPend && hadPend.k !== 'send' && ['reminder', 'calendar', 'thanks'].indexOf(r.intent) >= 0) && window.JA) { aiHandle(text, function () { return act(r, text); }); return; }
     if (READ.indexOf(r.intent) < 0) lastSnap = JSON.stringify(Object.assign({}, S, { chat: undefined }));
     if (G_INT.indexOf(r.intent) >= 0 && S.gcid && window.JG && (JG.ready() || ['greet', 'briefing', 'task', 'listTasks'].indexOf(r.intent) < 0)) { gRun(r, text); return; }
     try { out = act(r, text); } catch (e) { out = 'My apologies, ' + T() + ', something went wrong: ' + e.message; }
@@ -756,6 +849,15 @@
       '<li>Tap <b>+</b> and subscribe to this private topic:<div class="topic"><code id="topic">' + S.topic + '</code><button class="chip" id="copy">Copy</button></div></li>' +
       '<li>Tap <b>Send test</b> below. When it arrives, you are done.</li></ol>' +
       '<div class="row2"><button class="btn" id="test">Send test</button><button class="btn ghost" id="pushok">' + (S.pushOn ? 'Turn off' : 'It arrived ✓') + '</button></div><p class="mut small">Status: <span id="pushst">—</span>. Keep the topic secret: anyone who knows it can read your reminder texts. Recurring reminders are queued 3 days ahead, and JARVIS tops them up whenever you open it.</p></div>' +
+      '<div class="card"><h3>AI brain <b class="' + (S.ai.key ? 'ok' : 'warn') + '">' + (S.ai.key ? 'ON' : 'OFF') + '</b></h3><p class="mut">Lets JARVIS understand anything you say and chat like a chatbot (questions, advice, writing, planning), while still setting your reminders, habits, emails and events. It uses your own free Google Gemini key, called straight from this phone.</p>' +
+      '<label>Provider <select id="aip"><option value="gemini"' + (S.ai.provider !== 'openai' ? ' selected' : '') + '>Google Gemini (free)</option><option value="openai"' + (S.ai.provider === 'openai' ? ' selected' : '') + '>OpenAI-compatible (Groq, OpenRouter…)</option></select></label>' +
+      '<label>API key <input id="aik" type="password" autocomplete="off" placeholder="paste key" value="' + esc(S.ai.key) + '" style="max-width:62%;background:#06111c;border:1px solid var(--line);border-radius:8px;padding:6px 8px"></label>' +
+      (S.ai.provider === 'openai' ? '<label>Base URL <input id="aib" placeholder="https://api.groq.com/openai/v1" value="' + esc(S.ai.base) + '" style="max-width:62%;background:#06111c;border:1px solid var(--line);border-radius:8px;padding:6px 8px"></label>' : '') +
+      '<label>Model <input id="aim" placeholder="' + (S.ai.provider === 'openai' ? 'llama-3.3-70b-versatile' : 'auto (Flash-Lite)') + '" value="' + esc(S.ai.model) + '" style="max-width:62%;background:#06111c;border:1px solid var(--line);border-radius:8px;padding:6px 8px"></label>' +
+      '<label>Use AI for <select id="aimo"><option value="smart"' + (S.ai.mode !== 'always' ? ' selected' : '') + '>Anything unclear (saves quota)</option><option value="always"' + (S.ai.mode === 'always' ? ' selected' : '') + '>Everything</option></select></label>' +
+      '<button class="btn ghost" id="ait">Test AI</button>' +
+      '<details class="small mut"><summary>Get a free Gemini key (1 min)</summary><ol class="steps"><li>Open <a href="https://aistudio.google.com/apikey" target="_blank" rel="noopener">aistudio.google.com/apikey</a> and sign in.</li><li>Tap <b>Create API key</b>, copy it, and paste it above.</li><li>Free tier, no card needed. Google may use free-tier prompts to improve its models, so don\'t say anything you would not want stored.</li></ol></details>' +
+      (S.facts.length ? '<p class="small mut">Things I remember about you: ' + S.facts.length + ' <button class="chip" id="aifx">Forget all</button></p>' : '') + '</div>' +
       '<div class="card"><h3>Google <b class="' + (window.JG && JG.ready() ? 'ok' : 'warn') + '">' + (S.gmail && window.JG && JG.ready() ? 'CONNECTED' : S.gcid ? 'SIGN IN' : 'NOT SET UP') + '</b></h3>' +
       '<p class="mut">Real access like Claude\'s connectors: JARVIS reads, searches and sends Gmail, reads and adds Calendar events, and keeps lists in Google Tasks. It all runs on this phone; your login never touches a server.</p>' +
       (S.gmail ? '<p class="small">Account: <b>' + esc(S.gmail) + '</b></p>' : '') +
@@ -778,7 +880,7 @@
       '<label>Water goal (glasses) <input type="number" id="wg" min="1" max="20" value="' + S.waterGoal + '"></label><label>Weekly budget (Rs, 0 = none) <input type="number" id="bg" min="0" step="500" value="' + (S.budget || 0) + '"></label>' +
       '<label>Notifications while open <button class="chip" id="np">' + (window.Notification ? Notification.permission : 'n/a') + '</button></label></div>' +
       '<div class="card"><h3>Backup</h3><p class="mut">Everything is stored only on this phone. Export a backup now and then.</p><div class="row2"><button class="btn" id="exp">Export</button><label class="btn ghost">Import<input type="file" id="imp" accept=".json,application/json" hidden></label></div>' +
-      '<button class="btn danger" id="wipe">Erase all data</button></div><p class="mut small c">JARVIS v4 · free · no AI fees · works offline</p></section>';
+      '<button class="btn danger" id="wipe">Erase all data</button></div><p class="mut small c">JARVIS v5 · free · no AI fees · works offline</p></section>';
   }
 
   function doAct(key) {
@@ -834,6 +936,8 @@
       else if (ds.act) { doAct(ds.act); return; }
       else if (ds.delcontact) { S.contacts = S.contacts.filter(function (x) { return x.id !== ds.delcontact; }); }
       else if (b.id === 'gcon') { var gi = $('#gcid'); if (gi) { S.gcid = gi.value.trim(); save(); } gConnect(!!S.gmail).then(function (em) { toast('Connected ' + em); render(); say('Google connected, ' + T() + '. Try "check my email" or "what\'s on my calendar today".'); }, function (e) { toast(e.message); }); return; }
+      else if (b.id === 'ait') { var ki = $('#aik'); if (ki) S.ai.key = ki.value.trim(); save(); if (!S.ai.key) { toast('Paste a key first'); return; } toast('Testing…'); JA.ask(S.ai, 'Introduce yourself in one sentence.', aiCtx(), []).then(function (o) { toast('AI working ✓ (' + (S.ai.used || 'model') + ')'); say(o.reply || 'AI online.'); render(); }, function (e) { toast('AI error: ' + e.message.slice(0, 120)); }); return; }
+      else if (b.id === 'aifx') { if (!confirm('Forget everything JARVIS has learned about you?')) return; S.facts = []; }
       else if (b.id === 'gdis') { JG.disconnect(); S.gmail = ''; }
       else if (b.id === 'addc') { pickContact(null).then(function (c) { if (c) { toast('Saved ' + c.name); render(); } }); return; }
       else if (ds.water) { S.water[dkey()] = (S.water[dkey()] || 0) + 1; }
@@ -858,6 +962,8 @@
       var id = e.target.id, v = e.target.value;
       if (id === 'vo') S.voice = e.target.checked; else if (id === 'vn') S.voiceName = v; else if (id === 'vr') S.rate = +v;
       else if (id === 'gcid') S.gcid = v.trim();
+      else if (id === 'aik') S.ai.key = v.trim(); else if (id === 'aim') S.ai.model = v.trim(); else if (id === 'aib') S.ai.base = v.trim(); else if (id === 'aimo') S.ai.mode = v;
+      else if (id === 'aip') { S.ai.provider = v; save(); render(); return; }
       else if (id === 'nv') { S.neural = e.target.checked; if (S.neural) kInit(); save(); render(); return; }
       else if (id === 'kv') { S.kvoice = v; save(); speak('Good evening, ' + T() + '. All systems are operational.'); return; }
       else if (id === 'fx') S.fx = e.target.checked; else if (id === 'ks') S.kspeed = +v;

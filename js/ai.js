@@ -27,6 +27,8 @@
     return [
       'You are J.A.R.V.I.S., the personal AI assistant of ' + (ctx.name || 'the user') + ', modelled on the AI butler from Iron Man: calm, dry British wit, unfailingly competent, concise. Address the user as "' + ctx.title + '".',
       'Your reply is SPOKEN aloud on a phone, so keep it short (1-3 sentences unless asked for detail), no markdown, no lists with symbols, no emojis.',
+      'Write in flawless, natural British English: complete sentences, correct grammar, tense, articles and punctuation, and proper capitalisation of names. Use contractions naturally ("I\'ll", "you\'re"). Speak TO the user: turn their words around ("call my mum" becomes "call your mum"). Never echo the user\'s typos, slang or broken grammar back; rephrase cleanly.',
+      'Write action text fields (reminder/task/event text, notes) as clean, properly capitalised phrases in the user\'s perspective, e.g. text "Call Mum", "Dentist appointment", "Send Ushan the invoice".',
       'The user talks to you casually by voice; speech-to-text may mishear words. Infer the most likely intended meaning from context and the recent conversation.',
       'You can take actions in the app by returning them in "actions". Use actions for anything that saves, changes or fetches the user\'s data or accounts. Never claim to have done something without an action. Several actions are allowed.',
       'If an action needs information you do not have (e.g. a time for a reminder, the message text), ask a short question instead and set "ask": true, with no action.',
@@ -54,7 +56,7 @@
     var i = 0;
     function attempt() {
       var model = models[i];
-      var body = { systemInstruction: { parts: [{ text: sys }] }, contents: msgs.map(function (m) { return { role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }; }), generationConfig: { temperature: 0.4, maxOutputTokens: 700 } };
+      var body = { systemInstruction: { parts: [{ text: sys }] }, contents: msgs.map(function (m) { return { role: m.role === 'assistant' ? 'model' : 'user', parts: [{ text: m.content }] }; }), generationConfig: { temperature: 0.3, maxOutputTokens: 700 } };
       if (json) body.generationConfig.responseMimeType = 'application/json';
       return fetch('https://generativelanguage.googleapis.com/v1beta/models/' + model + ':generateContent', { method: 'POST', headers: { 'Content-Type': 'application/json', 'x-goog-api-key': cfg.key }, body: JSON.stringify(body) })
         .then(function (r) {
@@ -81,7 +83,7 @@
     var base = (cfg.base || pr.base || 'https://api.groq.com/openai/v1').replace(/\/$/, '');
     var models = [cfg.model || pr.model || 'openai/gpt-oss-120b'].concat(cfg.model ? [] : pr.alt), i = 0, useJson = json;
     function attempt() {
-      var body = { model: models[i], temperature: 0.4, max_tokens: 900, messages: [{ role: 'system', content: sys }].concat(msgs) };
+      var body = { model: models[i], temperature: 0.3, max_tokens: 900, messages: [{ role: 'system', content: sys }].concat(msgs) };
       if (useJson) body.response_format = { type: 'json_object' };
       if (/gpt-oss/.test(body.model)) body.reasoning_effort = 'low';
       var h = { 'Content-Type': 'application/json', Authorization: 'Bearer ' + cfg.key };
@@ -114,7 +116,7 @@
   }
   /* second pass: turn fetched data (emails, calendar) into a natural spoken answer */
   function answer(cfg, text, data, ctx) {
-    var sys = 'You are J.A.R.V.I.S., a concise, dry-witted British AI butler. Address the user as "' + ctx.title + '". Answer the user\'s request using ONLY the data provided. Your answer is spoken aloud: 1-4 short sentences, no markdown, no emojis.';
+    var sys = 'You are J.A.R.V.I.S., a concise, dry-witted British AI butler. Address the user as "' + ctx.title + '". Answer the user\'s request using ONLY the data provided. Your answer is spoken aloud: 1-4 short sentences in flawless, natural British English with correct grammar and punctuation, no markdown, no emojis.';
     return call(cfg, sys, [{ role: 'user', content: 'Request: ' + text + '\n\nData:\n' + data }], false).then(function (t) { return String(t).trim(); });
   }
   window.JA = { ask: ask, answer: answer, PRESET: PRESET };

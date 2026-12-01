@@ -8,13 +8,26 @@
   function uid() { return Date.now().toString(36) + Math.random().toString(36).slice(2, 7); }
   function dkey(t) { return new Date(t == null ? Date.now() : t).toLocaleDateString('en-CA'); }
   function dayStart(t) { var d = new Date(t == null ? Date.now() : t); d.setHours(0, 0, 0, 0); return d.getTime(); }
-  function fmtT(t) { return new Date(t).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }); }
+  function fmtT(t) { var d = new Date(t), h = d.getHours(), m = d.getMinutes(); if (h === 12 && !m) return 'noon'; if (!h && !m) return 'midnight'; return (h % 12 || 12) + (m ? ':' + ('0' + m).slice(-2) : '') + (h < 12 ? 'am' : 'pm'); }
+  var WD = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'], MN = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+  function plural(n, w, pl) { return n + ' ' + (n === 1 ? w : (pl || w + 's')); }
+  function andList(a) { a = a.filter(Boolean); return a.length < 2 ? (a[0] || '') : a.slice(0, -1).join(', ') + ' and ' + a[a.length - 1]; }
+  /* "call my mum" -> "call your mum" (JARVIS speaks to you, not as you) */
+  function pron(t) {
+    var M = { my: 'your', me: 'you', i: 'you', "i'm": "you're", 'im': "you're", "i've": "you've", "i'll": "you'll", "i'd": "you'd", myself: 'yourself', mine: 'yours', am: 'are', our: 'your', us: 'you', we: 'you' };
+    return String(t || '').replace(/\b(my|me|i|i'm|im|i've|i'll|i'd|myself|mine|our|us|we)\b/gi, function (w) { return M[w.toLowerCase()] || w; }).replace(/\byou am\b/g, 'you are');
+  }
+  /* "remind you to call…" vs "remind you about the dentist" */
+  function remTo(t) { return /^(the|a|an|your|his|her|their|its|this|that|tomorrow's|today's)\b|^\w+'s\b/i.test(t) || /^(meeting|appointment|dentist|doctor|birthday|bday|deadline|exam|interview|flight|bill|rent|party|wedding|match|class|lecture|event)\b/i.test(t) ? 'about ' + t : 'to ' + t.replace(/^to /, ''); }
+  function nameCase(t) { return String(t || '').replace(/\b(with|to|from|for|call|email|text|message|tell|meet|see|ask) ([a-z])([a-z]+)\b/g, function (m0, p, a, b) { var w = a + b; return /^(the|a|an|my|your|me|you|him|her|them|it|us|work|home|lunch|dinner|bed|gym|class|school|office|everyone|team|client|clients|mum|dad|mom|boss|bank|doctor|dentist)$/.test(w) ? m0 : p + ' ' + a.toUpperCase() + b; }); }
   function fmtD(t) {
     var d = dayStart(t), today = dayStart();
     if (d === today) return 'today'; if (d === today + DAY) return 'tomorrow'; if (d === today - DAY) return 'yesterday';
-    return new Date(t).toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' });
+    var x = new Date(t), diff = Math.round((d - today) / DAY);
+    if (diff > 1 && diff < 7) return WD[x.getDay()];
+    return WD[x.getDay()] + ' ' + x.getDate() + ' ' + MN[x.getMonth()] + (x.getFullYear() !== new Date().getFullYear() ? ' ' + x.getFullYear() : '');
   }
-  function when(t) { return fmtD(t) + ' at ' + fmtT(t); }
+  function when(t) { var d = fmtD(t); return (/^(today|tomorrow|yesterday)$/.test(d) ? d : 'on ' + d) + ' at ' + fmtT(t); }
   function lkr(n) { return 'Rs ' + Math.round(n).toLocaleString('en-LK'); }
   function pick(a) { return a[Math.floor(Math.random() * a.length)]; }
   function cap(s) { return s ? s[0].toUpperCase() + s.slice(1) : s; }
@@ -47,7 +60,7 @@
   var kw = null, kReady = false, kPct = 0, kQueue = [], kPlaying = false, kGen = 0, kId = 0, kSrc = null, kCb = {};
   function kInit() {
     if (kw || !window.Worker) return;
-    try { kw = new Worker('js/tts-worker.js?v=6', { type: 'module' }); } catch (e) { kw = null; return; }
+    try { kw = new Worker('js/tts-worker.js?v=7', { type: 'module' }); } catch (e) { kw = null; return; }
     kw.onmessage = function (e) {
       var d = e.data;
       if (d.type === 'progress') { kPct = d.pct; var el = $('#kst'); if (el) el.textContent = 'downloading ' + kPct + '%'; }
@@ -302,7 +315,7 @@
     var g = h < 5 ? 'Burning the midnight oil, ' : h < 12 ? 'Good morning, ' : h < 17 ? 'Good afternoon, ' : 'Good evening, ';
     parts.push(g + T() + (S.name ? '' : '') + '. It is ' + fmtT(now) + '.');
     var upcoming = S.rems.filter(function (r) { return !r.off; }).map(function (r) { return { r: r, t: nextOcc(r) }; }).filter(function (x) { return x.t && x.t < dayStart() + DAY; }).sort(function (a, b) { return a.t - b.t; });
-    parts.push(upcoming.length ? 'You have ' + upcoming.length + ' reminder' + (upcoming.length > 1 ? 's' : '') + ' left today: ' + upcoming.slice(0, 4).map(function (x) { return x.r.text + ' at ' + fmtT(x.t); }).join('; ') + '.' : 'No more reminders today.');
+    parts.push(upcoming.length ? 'You have ' + plural(upcoming.length, 'reminder') + ' left today: ' + andList(upcoming.slice(0, 4).map(function (x) { return x.r.text + ' at ' + fmtT(x.t); })) + '.' : 'You have no more reminders today.');
     var open = S.tasks.filter(function (t) { return !t.done; }), due = open.filter(function (t) { return t.due && t.due < dayStart() + DAY; });
     if (open.length) parts.push(open.length + ' open task' + (open.length > 1 ? 's' : '') + (due.length ? ', ' + due.length + ' due today or overdue: ' + due.slice(0, 3).map(function (t) { return t.text; }).join(', ') : '') + '.');
     var pd = S.pray[dkey()] || {}, pc = PRAYERS.filter(function (p) { return pd[p]; }).length;
@@ -313,7 +326,7 @@
     var sl = S.sleep.filter(function (x) { return x.d === dkey(); })[0];
     if (!sl && h < 12) parts.push('How many hours did you sleep? Say "I slept 7 hours".');
     var gl = S.goals.filter(function (x) { return !x.done && x.by; }).sort(function (a, b) { return a.by - b.by; })[0];
-    if (gl) { var dl = Math.ceil((gl.by - now) / DAY); parts.push('Goal "' + gl.text + '" is at ' + (gl.pct || 0) + '% with ' + dl + ' day' + (dl === 1 ? '' : 's') + ' to go.'); }
+    if (gl) { var dl = Math.ceil((gl.by - now) / DAY); parts.push('Your goal "' + cap(gl.text) + '" is ' + (gl.pct || 0) + '% complete, with ' + plural(dl, 'day') + ' to go.'); }
     return parts.join(' ');
   }
 
@@ -332,11 +345,11 @@
   function review(focus) {
     var a = weekStats(0), b = weekStats(1), out = [];
     function cmp(x, y, unit, hiGood) { if (x == null) return ''; if (y == null) return ''; var d = x - y; if (Math.abs(d) < 0.25) return ' (about the same as last week)'; return ' (' + (d > 0 ? 'up ' : 'down ') + Math.abs(d).toFixed(1) + unit + ' on last week' + ((d > 0) === hiGood ? ' — nicely done' : '') + ')'; }
-    if (!focus || focus === 'sleep') out.push(a.sleep != null ? 'Sleep averaged ' + a.sleep.toFixed(1) + ' hours over ' + a.sleepN + ' night' + (a.sleepN > 1 ? 's' : '') + cmp(a.sleep, b.sleep, 'h', true) + '.' + (a.sleep < 6.5 ? ' That is below what you need, ' + T() + '. An earlier night would not go amiss.' : '') : 'No sleep logged this week.');
+    if (!focus || focus === 'sleep') out.push(a.sleep != null ? 'Sleep averaged ' + a.sleep.toFixed(1) + ' hours over ' + plural(a.sleepN, 'night') + cmp(a.sleep, b.sleep, 'h', true) + '.' + (a.sleep < 6.5 ? ' That is below what you need, ' + T() + '. An earlier night would not go amiss.' : '') : 'No sleep logged this week.');
     if (!focus || focus === 'mood') out.push(a.mood != null ? 'Mood averaged ' + a.mood.toFixed(1) + ' out of 10' + cmp(a.mood, b.mood, '', true) + '.' : 'No mood check-ins this week.');
     if (focus) return out.join(' ');
     out.push('Prayers logged: ' + a.prayers + ' of 35.');
-    var hk = Object.keys(a.habits); if (hk.length) out.push('Habits: ' + hk.map(function (k) { return k + ' ' + a.habits[k] + '/7'; }).join(', ') + '.');
+    var hk = Object.keys(a.habits); if (hk.length) out.push('Habits: ' + andList(hk.map(function (k) { return k + ' on ' + a.habits[k] + ' of 7 days'; })) + '.');
     out.push('Water averaged ' + (a.water || 0).toFixed(1) + ' glasses a day.');
     out.push('You finished ' + a.tasksDone + ' task' + (a.tasksDone === 1 ? '' : 's') + ' and wrote ' + a.journal + ' journal entr' + (a.journal === 1 ? 'y' : 'ies') + '.');
     var ck = Object.keys(a.cats).sort(function (x, y) { return a.cats[y] - a.cats[x]; });
@@ -348,13 +361,13 @@
       if (lo.length && hi.length) { var ml = lo.reduce(function (s, p) { return s + p[1]; }, 0) / lo.length, mh = hi.reduce(function (s, p) { return s + p[1]; }, 0) / hi.length; if (mh - ml >= 1) out.push('Observation: on days after 7+ hours of sleep your mood runs ' + (mh - ml).toFixed(1) + ' points higher. I would protect the bedtime, ' + T() + '.'); }
     }
     var gs = S.goals.filter(function (g) { return !g.done; });
-    if (gs.length) out.push('Goals: ' + gs.map(function (g) { return g.text + ' ' + (g.pct || 0) + '%'; }).join(', ') + '.');
+    if (gs.length) out.push('Goals: ' + andList(gs.map(function (g) { return '"' + cap(g.text) + '" is ' + (g.pct || 0) + '% complete'; })) + '.');
     var weakest = hk.sort(function (x, y) { return a.habits[x] - a.habits[y]; })[0];
     if (weakest && a.habits[weakest] < 4) out.push('Suggested focus for next week: ' + weakest + '. Shall I set a daily reminder for it?');
     return out.join(' ');
   }
 
-  function dur(ms) { var m = Math.round(ms / 60e3), h = Math.floor(m / 60); return (h ? h + ' hour' + (h > 1 ? 's' : '') + ' ' : '') + (m % 60 ? (m % 60) + ' minutes' : '').trim(); }
+  function dur(ms) { var m = Math.round(ms / 60e3), h = Math.floor(m / 60); return andList([h ? plural(h, 'hour') : '', m % 60 ? plural(m % 60, 'minute') : '']) || 'less than a minute'; }
   function habitIcon(n) { var M = [[/gym|workout|exercise|run|walk|push|lift|yoga|stretch/, '🏋️'], [/read|book/, '📖'], [/quran|surah|dua|dhikr|pray/, '📗'], [/water|drink/, '💧'], [/meditat|breath|mind/, '🧘'], [/sleep|bed/, '😴'], [/journal|write/, '✍️'], [/code|study|learn|course|language/, '🧠'], [/sugar|junk|smok|phone|social|scroll/, '🚫'], [/vitamin|pill|medic/, '💊'], [/clean|tidy|bed/, '🧹'], [/save|money|budget/, '💰']]; for (var i = 0; i < M.length; i++) if (M[i][0].test(n.toLowerCase())) return M[i][1]; return '⭐'; }
   function load2() { ['chat', 'rems', 'tasks', 'habits', 'mood', 'sleep', 'spend', 'journal', 'goals', 'contacts'].forEach(function (k) { if (!Array.isArray(S[k])) S[k] = []; }); ['hlog', 'water', 'pray', 'sent', 'frozen'].forEach(function (k) { if (!S[k] || typeof S[k] !== 'object') S[k] = {}; }); }
   var CAN = [
@@ -616,24 +629,24 @@
       case 'reminder':
         if (!r.text) return 'What should I remind you about, ' + T() + '?';
         if (!r.recur && r.at < now) return 'That time has already passed, ' + T() + '. When should I remind you?';
-        x = { id: uid(), text: r.text, at: r.at, recur: r.recur || null, alarm: !!r.alarm, created: now };
+        r.text = nameCase(pron(r.text)); x = { id: uid(), text: r.text, at: r.at, recur: r.recur || null, alarm: !!r.alarm, created: now };
         S.rems.push(x);
-        if (r.alarm) return 'Alarm set for ' + (r.recur ? recurTxt(r.recur) : when(r.at)) + (r.text !== 'Alarm' && r.text !== 'Wake up' ? ': ' + r.text : '') + ', ' + T() + '. ' + (r.at - now < 864e5 && !r.recur ? 'That is in ' + dur(r.at - now) + '. ' : '') + (S.pushOn ? 'It will ring through ntfy at max priority.' : 'Set up phone alerts in Settings so it rings when I am closed.');
-        return ack() + ' I will remind you to ' + r.text + ' ' + (r.recur ? recurTxt(r.recur) : when(r.at)) + '.' + (r.guessed ? ' (I took that as a reminder. Say "cancel reminder ' + r.text + '" if not.)' : '') + (S.pushOn ? '' : ' Note: phone alerts are not set up yet, so I can only alert you while I am open. See Settings.');
+        if (r.alarm) return 'Alarm set for ' + (r.recur ? recurTxt(r.recur) : when(r.at)) + (r.text !== 'Alarm' && r.text !== 'Wake up' ? ': ' + r.text : '') + ', ' + T() + '. ' + (r.at - now < 864e5 && !r.recur ? 'That\'s in ' + dur(r.at - now) + '. ' : '') + (S.pushOn ? 'It will ring at full volume through ntfy.' : 'Set up phone alerts in Settings so it rings even when I\'m closed.');
+        return ack() + ' I\'ll remind you ' + remTo(r.text) + ' ' + (r.recur ? recurTxt(r.recur) : when(r.at)) + '.' + (r.guessed ? ' I took that as a reminder; say "undo" if it wasn\'t.' : '') + (S.pushOn ? '' : ' Phone alerts aren\'t set up yet, so I can only alert you while I\'m open. You can switch them on in Settings.');
       case 'remNoTime': pend = { k: 'rem', text: r.text || (r.alarm ? 'Alarm' : 'Reminder'), alarm: r.alarm }; return r.alarm ? 'For what time, ' + T() + '?' : 'When should I remind you to ' + (r.text || 'do that') + ', ' + T() + '?';
       case 'stopAlarm': if (ringT) { stopRing(); return pick(['Alarm off. Good morning, ' + T() + '.', 'Silenced, ' + T() + '.']); } if (synth) synth.cancel(); return 'Standing by, ' + T() + '.';
       case 'snooze':
         stopRing();
         var lf = S.lastFired; if (!lf || now - lf.t > 3 * 3600e3) return 'There is nothing to snooze, ' + T() + '.';
         S.rems.push({ id: uid(), text: lf.text, at: now + r.mins * 60e3, recur: null, alarm: lf.alarm, created: now }); S.lastFired = null;
-        return 'Snoozed. I will ' + (lf.alarm ? 'ring' : 'remind you') + ' again at ' + fmtT(now + r.mins * 60e3) + '.';
+        return 'Snoozed. I\'ll ' + (lf.alarm ? 'ring' : 'remind you') + ' again at ' + fmtT(now + r.mins * 60e3) + '.';
       case 'undo':
         if (!lastSnap) return 'There is nothing to undo, ' + T() + '.';
-        var keepChat = S.chat; S = Object.assign(JSON.parse(lastSnap), { chat: keepChat }); load2(); lastSnap = null; return 'Undone, ' + T() + '. Last change reversed.';
+        var keepChat = S.chat; S = Object.assign(JSON.parse(lastSnap), { chat: keepChat }); load2(); lastSnap = null; return 'Done, ' + T() + '. I\'ve reversed your last change.';
       case 'contact':
         x = contact(r.name); if (!x || x.name.toLowerCase() !== r.name.toLowerCase()) { x = { id: uid(), name: cap(r.name) }; S.contacts.push(x); }
         if (r.phone) x.phone = r.phone; if (r.email) x.email = r.email;
-        return ack() + ' ' + x.name + ': ' + [x.phone, x.email].filter(Boolean).join(', ') + '. Now you can say "WhatsApp ' + x.name.toLowerCase() + ' saying …".';
+        x.name = cap(x.name); return ack() + ' I\'ve saved ' + x.name + ' (' + andList([x.phone, x.email]) + '). Now you can say "WhatsApp ' + x.name + ' saying …".';
       case 'listContacts': return S.contacts.length ? 'Contacts: ' + S.contacts.map(function (c) { return c.name + ' (' + [c.phone, c.email].filter(Boolean).join(', ') + ')'; }).join('; ') + '.' : 'No contacts saved. Say "save mum\'s number 077…" or use Settings → Contacts.';
       case 'checkMail':
         acts = [{ l: 'Open Gmail', u: 'https://mail.google.com/mail/u/0/#inbox' }];
@@ -644,35 +657,35 @@
         var gm = 'https://mail.google.com/mail/?view=cm&fs=1&to=' + encodeURIComponent(em) + '&su=' + encodeURIComponent(subj) + '&body=' + encodeURIComponent(body);
         acts = [{ l: 'Open in Gmail', u: gm }, { l: 'Other mail app', u: 'mailto:' + encodeURIComponent(em) + '?subject=' + encodeURIComponent(subj) + '&body=' + encodeURIComponent(body) }];
         openUrl(gm);
-        return 'Email drafted' + (em ? ' to ' + em : ec ? '' : ' (I do not have ' + cap(r.to) + '\'s address; say "' + r.to + '\'s email is …" to save it)') + (r.body ? ': "' + body + '"' : '') + '. Tap to review and send, ' + T() + '.';
+        return 'I\'ve drafted the email' + (em ? ' to ' + em : '') + (r.body ? ': "' + body + '"' : '') + '. Tap below to review and send it, ' + T() + '.' + (em || ec ? '' : ' I don\'t have ' + cap(r.to) + '\'s address yet; say "' + cap(r.to) + '\'s email is …" and I\'ll remember it.');
       case 'whatsapp': case 'call':
         var wc = contact(r.to), ph = wc && wc.phone;
         if (/^\+?\d[\d -]{7,}$/.test(r.to)) ph = r.to;
         if (r.intent === 'call') {
-          if (!ph) { acts = [{ l: 'Pick contact', pick: 'call:' + r.to }]; return 'I do not have a number for ' + cap(r.to) + ', ' + T() + '. Tap to pick them from your contacts, or say "save ' + r.to + ' number 077…".'; }
+          if (!ph) { acts = [{ l: 'Pick contact', pick: 'call:' + r.to }]; return 'I don\'t have a number for ' + cap(r.to) + ', ' + T() + '. Tap below to pick them from your contacts, or say "save ' + cap(r.to) + '\'s number, 077…".'; }
           acts = [{ l: '📞 Call ' + (wc ? wc.name : ph), u: 'tel:' + ph }, { l: 'WhatsApp call', u: 'https://wa.me/' + waNum(ph) }]; openUrl('tel:' + ph);
           return 'Calling ' + (wc ? wc.name : ph) + ', ' + T() + '.';
         }
         var txt = r.body ? cap(r.body) : '';
-        if (!ph) { acts = [{ l: 'Pick contact', pick: 'wa:' + r.to + '|' + txt }, { l: 'Open WhatsApp (choose chat)', u: 'https://wa.me/?text=' + encodeURIComponent(txt) }]; return 'Message ready' + (txt ? ': "' + txt + '"' : '') + '. I do not have ' + cap(r.to) + '\'s number yet. Tap "Pick contact" (it is saved for next time) or choose the chat in WhatsApp.'; }
+        if (!ph) { acts = [{ l: 'Pick contact', pick: 'wa:' + r.to + '|' + txt }, { l: 'Open WhatsApp (choose chat)', u: 'https://wa.me/?text=' + encodeURIComponent(txt) }]; return 'Your message is ready' + (txt ? ': "' + txt + '"' : '') + '. I don\'t have ' + cap(r.to) + '\'s number yet, so tap "Pick contact" (I\'ll remember it next time) or choose the chat in WhatsApp.'; }
         var wu = r.sms ? 'sms:' + ph + '?body=' + encodeURIComponent(txt) : 'https://wa.me/' + waNum(ph) + '?text=' + encodeURIComponent(txt);
         acts = [{ l: r.sms ? 'Send SMS' : 'Send on WhatsApp', u: wu }]; openUrl(wu);
-        return (r.sms ? 'Text' : 'WhatsApp') + ' to ' + wc.name + ' ready' + (txt ? ': "' + txt + '"' : '') + '. Tap send in ' + (r.sms ? 'Messages' : 'WhatsApp') + ', ' + T() + '.';
+        return 'Your ' + (r.sms ? 'text' : 'WhatsApp message') + ' to ' + cap(wc.name) + ' is ready' + (txt ? ': "' + txt + '"' : '') + '. Just tap send, ' + T() + '.';
       case 'keep':
         x = r.title || 'From JARVIS';
         acts = [{ l: 'Save to Keep', share: x + '\n' + r.text }, { l: 'Open Keep', u: 'https://keep.google.com/' }];
         S.journal.push({ id: uid(), text: '[Keep] ' + r.text, t: now });
-        return 'Note ready: "' + r.text + '". Tap "Save to Keep" and choose Keep from the share sheet. I have also kept a copy in your journal.';
+        return '"' + cap(r.text) + '" is ready for Keep. Tap "Save to Keep" and choose Keep from the share menu. I\'ve also saved a copy in your journal.';
       case 'calendar':
         var allDay = !r.hasTime, st = gcalDate(r.at, allDay), en = gcalDate(allDay ? r.at + DAY : r.at + 3600e3, allDay);
         var gc = 'https://calendar.google.com/calendar/render?action=TEMPLATE&text=' + encodeURIComponent(cap(r.text)) + '&dates=' + st + '/' + en + (r.recur ? '&recur=' + encodeURIComponent('RRULE:FREQ=' + (r.recur.t === 'weekly' ? 'WEEKLY' : 'DAILY')) : '');
         acts = [{ l: 'Add to Google Calendar', u: gc }]; openUrl(gc);
         if (r.hasTime && r.at - 30 * 60e3 > now) S.rems.push({ id: uid(), text: cap(r.text) + ' in 30 minutes', at: r.at - 30 * 60e3, recur: null, created: now });
-        return 'Event: ' + cap(r.text) + ', ' + (allDay ? fmtD(r.at) : when(r.at)) + '. Tap to add it to Google Calendar.' + (r.hasTime ? ' I will also remind you 30 minutes before.' : '');
+        return '"' + cap(nameCase(r.text)) + '", ' + (allDay ? fmtD(r.at) : when(r.at)) + '. Tap below to add it to Google Calendar.' + (r.hasTime ? ' I\'ll also remind you 30 minutes beforehand.' : '');
       case 'calNoTime': pend = { k: 'cal', text: r.text }; return 'When is ' + r.text + ', ' + T() + '?';
       case 'maps':
         x = r.dir ? 'https://www.google.com/maps/dir/?api=1&destination=' + encodeURIComponent(r.q) : 'https://www.google.com/maps/search/' + encodeURIComponent(r.q);
-        acts = [{ l: 'Open Maps', u: x }]; openUrl(x); return (r.dir ? 'Route to ' : 'Searching the map for ') + r.q + ', ' + T() + '.';
+        acts = [{ l: 'Open Maps', u: x }]; openUrl(x); return (r.dir ? 'Here is the route to ' + r.q : / near me$/.test(r.q) ? 'Finding the nearest ' + r.q.replace(/ near me$/, '') : 'Here is ' + r.q + ' on the map') + ', ' + T() + '.';
       case 'play':
         x = r.on === 'spotify' ? 'https://open.spotify.com/search/' + encodeURIComponent(r.q) : 'https://www.youtube.com/results?search_query=' + encodeURIComponent(r.q);
         acts = [{ l: 'Play on ' + (r.on === 'spotify' ? 'Spotify' : 'YouTube'), u: x }]; openUrl(x); return 'Queuing up ' + r.q + ', ' + T() + '.';
@@ -682,68 +695,69 @@
         x = { whatsapp: 'https://wa.me/', keep: 'https://keep.google.com/', calendar: 'https://calendar.google.com/', gmail: 'https://mail.google.com/', youtube: 'https://www.youtube.com/', spotify: 'https://open.spotify.com/', maps: 'https://www.google.com/maps', instagram: 'https://www.instagram.com/', facebook: 'https://www.facebook.com/', linkedin: 'https://www.linkedin.com/', chatgpt: 'https://chatgpt.com/', x: 'https://x.com/', twitter: 'https://x.com/' }[r.app];
         acts = [{ l: 'Open ' + cap(r.app), u: x }]; openUrl(x); return 'Opening ' + cap(r.app) + ', ' + T() + '.';
       case 'streak':
-        var lv = level(); return '🔥 ' + bigStreak() + '-day streak. Level ' + lv.l + ' (' + league() + ' league), ' + S.xp + ' XP, ' + S.freezes + ' streak freeze' + (S.freezes === 1 ? '' : 's') + '. ' + S.habits.map(function (h) { return h.name + ' ' + hStreak(h.id) + 'd'; }).join(', ') + '.';
+        var lv = level(); return '🔥 You\'re on a ' + plural(bigStreak(), 'day').replace(' days', '-day').replace(' day', '-day') + ' streak. Level ' + lv.l + ' (' + league() + ' league), ' + S.xp + ' XP and ' + plural(S.freezes, 'streak freeze') + '. ' + 'Streaks: ' + andList(S.habits.map(function (h) { return h.name + ' ' + plural(hStreak(h.id), 'day'); })) + '.';
       case 'delHabit':
         x = findBy(S.habits, r.name, 'name'); if (!x) return 'No habit called "' + r.name + '".';
         S.habits = S.habits.filter(function (h) { return h !== x; }); S.rems = S.rems.filter(function (q) { return q.habit !== x.id; }); return 'Stopped tracking ' + x.name + '. Say "undo" if that was a mistake.';
       case 'listRems':
         x = S.rems.filter(function (r) { return !r.off; });
-        return x.length ? 'Your reminders: ' + x.map(function (r) { return r.text + ' — ' + (r.recur ? recurTxt(r.recur) : when(r.at)); }).join('; ') + '.' : 'No active reminders, ' + T() + '.';
+        return x.length ? 'You have ' + plural(x.length, 'reminder') + ': ' + x.map(function (r) { return cap(r.text) + ', ' + (r.recur ? recurTxt(r.recur) : when(nextOcc(r) || r.at)); }).join('; ') + '.' : 'You have no active reminders, ' + T() + '.';
       case 'cancelRem':
         x = findBy(S.rems.filter(function (r) { return !r.off; }), r.q);
         if (!x) return 'I could not find a reminder matching "' + r.q + '".';
-        x.off = true; return 'Cancelled the reminder to ' + x.text + '.';
+        x.off = true; return 'Cancelled your reminder ' + remTo(x.text) + ', ' + T() + '.';
       case 'task':
         S.tasks.push({ id: uid(), text: r.text, due: r.due, t: now });
-        return ack() + ' Added "' + r.text + '"' + (r.due ? ', due ' + fmtD(r.due) : '') + '. You have ' + S.tasks.filter(function (t) { return !t.done; }).length + ' open.' + (r.timed ? ' Want a reminder too? Say "remind me to ' + r.text + ' ' + when(r.due) + '".' : '');
+        var nOpen = S.tasks.filter(function (t) { return !t.done; }).length;
+        return ack() + ' I\'ve added "' + cap(r.text) + '" to your tasks' + (r.due ? ', due ' + fmtD(r.due) : '') + '. You now have ' + plural(nOpen, 'open task') + '.' + (r.timed ? ' Want a reminder too? Say "remind me to ' + r.text + ' ' + when(r.due) + '".' : '');
       case 'listTasks':
         x = S.tasks.filter(function (t) { return !t.done; });
-        return x.length ? 'Open tasks: ' + x.map(function (t, i) { return (i + 1) + '. ' + t.text + (t.due ? ' (' + fmtD(t.due) + ')' : ''); }).join('; ') + '.' : 'Your list is clear, ' + T() + '. Impressive.';
+        return x.length ? 'You have ' + plural(x.length, 'open task') + ': ' + x.map(function (t, i) { return (i + 1) + '. ' + cap(t.text) + (t.due ? ' (due ' + fmtD(t.due) + ')' : ''); }).join('; ') + '.' : 'Your task list is clear, ' + T() + '. Impressive.';
       case 'done':
         x = findBy(S.tasks.filter(function (t) { return !t.done; }), r.q);
         if (!x) { var hb = findBy(S.habits, r.q, 'name'); if (hb) { var rw2 = setHabit(hb.id, true); return ack() + ' ' + hb.name + ' done. ' + rw2 + ' 🔥 ' + hStreak(hb.id) + '-day streak.'; } return 'I could not find a task matching "' + r.q + '".'; }
-        x.done = now; return pick(['Excellent work, ' + T() + '.', 'Splendid.', 'One less thing.']) + ' "' + x.text + '" is done. ' + S.tasks.filter(function (t) { return !t.done; }).length + ' to go.';
+        x.done = now; var left = S.tasks.filter(function (t) { return !t.done; }).length; return pick(['Excellent work, ' + T() + '.', 'Splendid.', 'One less thing to worry about.']) + ' "' + cap(x.text) + '" is done. ' + (left ? plural(left, 'task') + ' to go.' : 'That clears your list.');
       case 'spend':
         x = { id: uid(), amt: r.amt, note: r.note, cat: r.cat, t: r.yesterday ? now - DAY : now };
         S.spend.push(x);
         var wk = weekStats(0).spend;
-        return ack() + ' ' + lkr(r.amt) + ' on ' + r.note + ' (' + r.cat + '). This week: ' + lkr(wk) + '.' + (S.budget && wk > S.budget ? ' That is over your weekly budget of ' + lkr(S.budget) + ', ' + T() + '.' : '');
+        return ack() + ' ' + lkr(r.amt) + ' on ' + pron(r.note) + ', filed under ' + r.cat + '. You\'ve spent ' + lkr(wk) + ' this week.' + (S.budget && wk > S.budget ? ' That is over your weekly budget of ' + lkr(S.budget) + ', ' + T() + '.' : '');
       case 'spendQ':
         var from = r.range === 'today' ? dayStart() : r.range === 'month' ? new Date(new Date().getFullYear(), new Date().getMonth(), 1).getTime() : now - 7 * DAY;
         x = S.spend.filter(function (s) { return s.t >= from; }); var tot = x.reduce(function (s, e) { return s + e.amt; }, 0), c = {};
         x.forEach(function (e) { c[e.cat] = (c[e.cat] || 0) + e.amt; });
-        return 'You spent ' + lkr(tot) + (r.range === 'today' ? ' today' : r.range === 'month' ? ' this month' : ' in the last 7 days') + (tot ? ': ' + Object.keys(c).sort(function (a, b) { return c[b] - c[a]; }).map(function (k) { return k + ' ' + lkr(c[k]); }).join(', ') : '') + '.';
+        return 'You\'ve spent ' + lkr(tot) + (r.range === 'today' ? ' today' : r.range === 'month' ? ' this month' : ' in the last 7 days') + (tot ? ': ' + andList(Object.keys(c).sort(function (a, b) { return c[b] - c[a]; }).map(function (k) { return lkr(c[k]) + ' on ' + k.toLowerCase(); })) : '') + '.';
       case 'sleep':
         if (!(r.hours > 0 && r.hours < 20)) return 'That does not look right, ' + T() + '. Try "I slept 7 hours".';
         S.sleep = S.sleep.filter(function (s) { return s.d !== dkey(); }); S.sleep.push({ d: dkey(), h: r.hours, t: now });
-        return ack() + ' ' + r.hours + ' hours of sleep. ' + (r.hours < 6 ? 'Running a little low, ' + T() + '. Go easy on the caffeine.' : r.hours >= 7.5 ? 'Well rested. Excellent.' : 'Respectable.');
+        return ack() + ' ' + plural(r.hours, 'hour') + ' of sleep. ' + (r.hours < 6 ? 'Running a little low, ' + T() + '. Go easy on the caffeine.' : r.hours >= 7.5 ? 'Well rested. Excellent.' : 'Respectable.');
       case 'mood':
         S.mood.push({ score: r.score, note: r.note, t: now });
-        return (r.score <= 3 ? 'I am sorry to hear that, ' + T() + '. Would it help to write it down? Say "journal" and tell me about it.' : r.score >= 8 ? 'Glad to hear it, ' + T() + '.' : 'Noted, ' + T() + '.') + ' Mood ' + r.score + '/10 logged.';
+        return (r.score <= 3 ? 'I\'m sorry to hear that, ' + T() + '. Would it help to write it down? Say "journal" and tell me about it.' : r.score >= 8 ? 'Glad to hear it, ' + T() + '.' : 'Noted, ' + T() + '.') + ' Mood ' + r.score + '/10 logged.';
       case 'journal':
         S.journal.push({ id: uid(), text: r.text, t: now });
-        return 'Entry saved to your journal, ' + T() + '. ' + S.journal.length + ' entries so far.';
+        return 'Entry saved to your journal, ' + T() + '. ' + 'You have ' + plural(S.journal.length, 'entry', 'entries') + ' so far.';
       case 'goal':
         S.goals.push({ id: uid(), text: r.text, by: r.by, pct: 0, t: now });
-        return 'A worthy objective. Goal set: ' + r.text + (r.by ? ' by ' + new Date(r.by).toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' }) : '') + '. Update me with "goal ' + r.text.split(' ').slice(-1)[0] + ' to 20%".';
+        return 'A worthy objective. Goal set: ' + cap(pron(r.text)) + (r.by ? ', by ' + fmtD(r.by) : '') + '. Update me with "goal ' + r.text.split(' ').slice(-1)[0] + ' to 20%".';
       case 'goalProg':
         x = findBy(S.goals, r.q); if (!x) return 'No goal matching "' + r.q + '".';
         x.pct = r.pct; if (r.pct >= 100) x.done = now;
-        return r.pct >= 100 ? 'Goal achieved: ' + x.text + '. Congratulations, ' + T() + '.' : ack() + ' ' + x.text + ' is now at ' + r.pct + '%.';
+        return r.pct >= 100 ? 'Goal achieved: ' + x.text + '. Congratulations, ' + T() + '.' : ack() + ' "' + cap(x.text) + '" is now ' + r.pct + '% complete.';
       case 'listGoals':
         return S.goals.length ? 'Your goals: ' + S.goals.map(function (g) { return g.text + ' ' + (g.pct || 0) + '%' + (g.by ? ' (by ' + new Date(g.by).toLocaleDateString([], { day: 'numeric', month: 'short' }) + ')' : ''); }).join('; ') + '.' : 'No goals yet. Say "new goal: …".';
       case 'pray':
         var d = dkey(); S.pray[d] = S.pray[d] || {}; r.which.forEach(function (p) { S.pray[d][p] = 1; });
         var n = PRAYERS.filter(function (p) { return S.pray[d][p]; }).length;
-        return 'Logged ' + r.which.map(cap).join(', ') + '. ' + n + ' of 5 today.' + (n === 5 ? ' All five, ' + T() + '. MashaAllah.' : '');
+        return 'Logged ' + andList(r.which.map(cap)) + '. That\'s ' + n + ' of 5 prayers today.' + (n === 5 ? ' All five, ' + T() + '. MashaAllah.' : '');
       case 'water':
         S.water[dkey()] = (S.water[dkey()] || 0) + r.n; x = S.water[dkey()];
-        return x + ' of ' + S.waterGoal + ' glasses today.' + (x >= S.waterGoal ? ' Hydration target met.' : '');
+        return 'That\'s ' + x + ' of ' + plural(S.waterGoal, 'glass', 'glasses') + ' today.' + (x >= S.waterGoal ? ' Hydration target met.' : '');
       case 'habitDone':
         x = S.habits.find(function (h) { return h.id === r.name; }) || findBy(S.habits, r.name, 'name');
         if (!x) { x = { id: r.name, name: cap(r.name), icon: '✅' }; S.habits.push(x); }
         var rw = setHabit(x.id, true);
-        return ack() + ' ' + x.name + ' done. ' + (rw || 'Already ticked today.') + ' 🔥 ' + hStreak(x.id) + '-day streak.' + (allHabitsDone() ? ' All habits complete today.' : '');
+        return ack() + ' ' + x.name + ' done. ' + (rw || 'Already ticked today.') + ' 🔥 ' + hStreak(x.id) + '-day streak.' + (allHabitsDone() ? ' That\'s every habit done today.' : '');
       case 'addHabit':
         var nh = { id: uid(), name: cap(r.name), icon: habitIcon(r.name) }; S.habits.push(nh);
         if (r.h != null) S.rems.push({ id: uid(), text: 'Time to ' + r.name + ' 🔥 keep your streak', at: JP.parseWhen('every day at ' + r.h + ':' + (r.m < 10 ? '0' : '') + r.m, new Date()).date.getTime(), recur: { t: 'daily', h: r.h, m: r.m }, habit: nh.id, created: now });
@@ -753,11 +767,15 @@
       default:
         var sug = suggest(text);
         acts = sug.map(function (x) { return { l: x, say: x }; }).concat([{ l: 'Save as note', say: 'journal: ' + text }]);
-        return 'I did not catch a command in "' + text + '", ' + T() + '.' + (sug.length ? ' Did you mean one of these?' : ' Say "help" to see what I can do.');
+        return 'I\'m afraid I didn\'t understand "' + text + '", ' + T() + '.' + (sug.length ? ' Did you mean one of these?' : ' Say "help" to see what I can do.');
     }
   }
 
+  function polish(t) {
+    return String(t).replace(/([.!?])"\./g, '$1"').replace(/\.\./g, '.').replace(/ ,/g, ',').replace(/\s{2,}/g, ' ').replace(/(^|[.!?] )([a-z])/g, function (m0, p, c) { return p + c.toUpperCase(); }).trim();
+  }
   function say(text, alert, user, a) {
+    if (!user && text) text = polish(text);
     S.chat.push({ u: !!user, x: text, t: Date.now(), a: a || undefined });
     if (S.chat.length > 120) S.chat = S.chat.slice(-120);
     save();
@@ -885,7 +903,7 @@
       '<label>Water goal (glasses) <input type="number" id="wg" min="1" max="20" value="' + S.waterGoal + '"></label><label>Weekly budget (Rs, 0 = none) <input type="number" id="bg" min="0" step="500" value="' + (S.budget || 0) + '"></label>' +
       '<label>Notifications while open <button class="chip" id="np">' + (window.Notification ? Notification.permission : 'n/a') + '</button></label></div>' +
       '<div class="card"><h3>Backup</h3><p class="mut">Everything is stored only on this phone. Export a backup now and then.</p><div class="row2"><button class="btn" id="exp">Export</button><label class="btn ghost">Import<input type="file" id="imp" accept=".json,application/json" hidden></label></div>' +
-      '<button class="btn danger" id="wipe">Erase all data</button></div><p class="mut small c">JARVIS v6 · free · no AI fees · works offline</p></section>';
+      '<button class="btn danger" id="wipe">Erase all data</button></div><p class="mut small c">JARVIS v7 · free · no AI fees · works offline</p></section>';
   }
 
   function doAct(key) {

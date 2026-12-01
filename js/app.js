@@ -297,6 +297,30 @@
   function dur(ms) { var m = Math.round(ms / 60e3), h = Math.floor(m / 60); return (h ? h + ' hour' + (h > 1 ? 's' : '') + ' ' : '') + (m % 60 ? (m % 60) + ' minutes' : '').trim(); }
   function habitIcon(n) { var M = [[/gym|workout|exercise|run|walk|push|lift|yoga|stretch/, '🏋️'], [/read|book/, '📖'], [/quran|surah|dua|dhikr|pray/, '📗'], [/water|drink/, '💧'], [/meditat|breath|mind/, '🧘'], [/sleep|bed/, '😴'], [/journal|write/, '✍️'], [/code|study|learn|course|language/, '🧠'], [/sugar|junk|smok|phone|social|scroll/, '🚫'], [/vitamin|pill|medic/, '💊'], [/clean|tidy|bed/, '🧹'], [/save|money|budget/, '💰']]; for (var i = 0; i < M.length; i++) if (M[i][0].test(n.toLowerCase())) return M[i][1]; return '⭐'; }
   function load2() { ['chat', 'rems', 'tasks', 'habits', 'mood', 'sleep', 'spend', 'journal', 'goals', 'contacts'].forEach(function (k) { if (!Array.isArray(S[k])) S[k] = []; }); ['hlog', 'water', 'pray', 'sent', 'frozen'].forEach(function (k) { if (!S[k] || typeof S[k] !== 'object') S[k] = {}; }); }
+  var CAN = [
+    [/messag|whatsapp|text|sms/, 'Yes, ' + '{T}' + '. Say "WhatsApp mum saying I am on my way" and I will open WhatsApp with the message ready; you tap send. I cannot press send myself.', 'WhatsApp mum saying I am on my way'],
+    [/email|mail|gmail|inbox/, 'Yes. Say "email Ushan saying the deck is ready" to draft it in Gmail, or "check my email" to open your inbox. I cannot read your emails aloud.', 'Check my email'],
+    [/remind|alarm|wake|alert/, 'Certainly. "Remind me to call mum at 6pm", "wake me up at 5:30", or "remind me every day at 9pm to journal".', 'Wake me up at 5:30am'],
+    [/habit|streak|track/, 'Yes. "New habit meditate every day at 7am", then "done meditate". See the Habits tab for streaks and XP.', 'My streaks'],
+    [/note|keep|list/, 'Yes. "Add milk to my shopping list" or "keep note: …" sends it to Google Keep.', 'Add milk to my shopping list'],
+    [/calendar|meeting|event|schedul/, 'Yes. "Meeting with Sahan tomorrow at 3" adds it to Google Calendar and reminds you 30 minutes before.', 'Meeting with Sahan tomorrow at 3pm'],
+    [/call|phone|ring/, 'Yes. "Call mum". Save numbers with "save mum number 077…" or Settings → Contacts.', 'Call mum'],
+    [/hear|listen|understand|talk/, 'Yes, {T}. Tap the reactor and speak, or type.', 'Help'],
+    [/spend|money|expense|budget/, 'Yes. "Spent 1500 on lunch", then "how much did I spend this week".', 'How much did I spend this week'],
+    [/music|play|song|youtube|spotify|quran|surah/, 'Yes. "Play Surah Rahman" opens it on YouTube.', 'Play Surah Rahman'],
+    [/map|direction|navigat|where/, 'Yes. "Navigate to Galle Face" or "nearest mosque".', 'Nearest mosque']
+  ];
+  function canDo(q) {
+    for (var i = 0; i < CAN.length; i++) if (CAN[i][0].test(q)) { acts = [{ l: 'Try: ' + CAN[i][2], say: CAN[i][2] }]; return CAN[i][1].replace('{T}', T()); }
+    acts = [{ l: 'Show commands', say: 'help' }];
+    return 'Not yet, ' + T() + '. I am not a full AI, so I only know set commands. Here is what I can do.';
+  }
+  var SUG = ['Remind me to … at 5pm', 'Wake me up at 6am', 'WhatsApp mum saying …', 'Email … saying …', 'Add task …', 'Done …', 'Spent 500 on …', 'I slept 7 hours', 'Briefing', 'My streaks', 'Add … to my shopping list', 'Call …', 'Help'];
+  function suggest(text) {
+    var w = JP.norm(text).split(' '), sc = SUG.map(function (c) { var cw = c.toLowerCase().split(/\W+/), n = 0; w.forEach(function (x) { if (x.length > 2 && cw.some(function (y) { return y.length > 2 && (y.indexOf(x.slice(0, 4)) === 0 || x.indexOf(y.slice(0, 4)) === 0); })) n++; }); return [n, c]; });
+    var top = sc.filter(function (x) { return x[0] > 0; }).sort(function (a, b) { return b[0] - a[0]; }).slice(0, 3).map(function (x) { return x[1]; });
+    return top.length ? top : ['Help', 'Briefing'];
+  }
   function help() {
     return 'At your service, ' + T() + '. Tap the reactor and talk, or type. For example:<br>' +
       '• "Remind me to call mum at 6pm" / "every day at 9pm to journal"<br>• "Add task finish the proposal by Friday", "done proposal"<br>' +
@@ -307,7 +331,7 @@
       '• Apps: "WhatsApp mum saying I\'m on my way", "email Ushan about the deck", "check my email", "add milk to my shopping list", "meeting with Sahan tomorrow at 3", "call mum", "navigate to Galle Face", "play Surah Rahman"<br>• Mistake? Say "undo".';
   }
 
-  var READ = ['greet', 'thanks', 'help', 'time', 'listRems', 'listTasks', 'spendQ', 'listGoals', 'briefing', 'review', 'streak', 'listContacts', 'checkMail', 'open', 'search', 'maps', 'play', 'call', 'email', 'whatsapp', 'keep', 'calendar', 'unknown', 'undo', 'remNoTime', 'calNoTime', 'stopAlarm'];
+  var READ = ['hear', 'small', 'can', 'greet', 'thanks', 'help', 'time', 'listRems', 'listTasks', 'spendQ', 'listGoals', 'briefing', 'review', 'streak', 'listContacts', 'checkMail', 'open', 'search', 'maps', 'play', 'call', 'email', 'whatsapp', 'keep', 'calendar', 'unknown', 'undo', 'remNoTime', 'calNoTime', 'stopAlarm'];
   var acts = null;
   function handle(text) {
     say(text, false, true);
@@ -333,6 +357,14 @@
     var now = Date.now(), x;
     switch (r.intent) {
       case 'greet': return briefing();
+      case 'hear': return pick(['Loud and clear, ' + T() + '.', 'I hear you perfectly, ' + T() + '.', 'Right here, ' + T() + '. Always listening when you tap the reactor.']) + ' What can I do for you?';
+      case 'small':
+        return r.k === 'how' ? pick(['All systems operational, ' + T() + '. And yourself?', 'Running at peak efficiency, ' + T() + '. How can I help?']) :
+          r.k === 'who' ? 'I was built for you by Hermes, ' + T() + '. Just A Rather Very Intelligent System.' :
+          r.k === 'bye' ? 'Good night, ' + T() + '. I will keep watch.' + (S.rems.some(function (q) { return !q.off; }) ? ' Your reminders are queued.' : '') :
+          r.k === 'sorry' ? 'My apologies, ' + T() + '. Try rephrasing, or say "help" for the commands I know. Say "undo" if I did something wrong.' :
+          'Very good, ' + T() + '.';
+      case 'can': return canDo(r.q);
       case 'thanks': return pick(['Always a pleasure, ' + T() + '.', 'Happy to help, ' + T() + '.', 'Of course, ' + T() + '.']);
       case 'help': return help();
       case 'time': return 'It is ' + fmtT(now) + ' on ' + new Date().toLocaleDateString([], { weekday: 'long', day: 'numeric', month: 'long' }) + ', ' + T() + '.';
@@ -474,7 +506,9 @@
       case 'briefing': return briefing();
       case 'review': return review(r.focus);
       default:
-        return pick(['I did not quite catch that, ' + T() + '.', 'I am afraid that is beyond my current protocols, ' + T() + '.']) + ' Should I save it as a journal note? Say "journal: ' + text.slice(0, 40) + (text.length > 40 ? '…' : '') + '". Or say "help".';
+        var sug = suggest(text);
+        acts = sug.map(function (x) { return { l: x, say: x }; }).concat([{ l: 'Save as note', say: 'journal: ' + text }]);
+        return 'I did not catch a command in "' + text + '", ' + T() + '.' + (sug.length ? ' Did you mean one of these?' : ' Say "help" to see what I can do.');
     }
   }
 
@@ -581,11 +615,12 @@
       '<label>Water goal (glasses) <input type="number" id="wg" min="1" max="20" value="' + S.waterGoal + '"></label><label>Weekly budget (Rs, 0 = none) <input type="number" id="bg" min="0" step="500" value="' + (S.budget || 0) + '"></label>' +
       '<label>Notifications while open <button class="chip" id="np">' + (window.Notification ? Notification.permission : 'n/a') + '</button></label></div>' +
       '<div class="card"><h3>Backup</h3><p class="mut">Everything is stored only on this phone. Export a backup now and then.</p><div class="row2"><button class="btn" id="exp">Export</button><label class="btn ghost">Import<input type="file" id="imp" accept=".json,application/json" hidden></label></div>' +
-      '<button class="btn danger" id="wipe">Erase all data</button></div><p class="mut small c">JARVIS v2 · free · no AI fees · works offline</p></section>';
+      '<button class="btn danger" id="wipe">Erase all data</button></div><p class="mut small c">JARVIS v3 · free · no AI fees · works offline</p></section>';
   }
 
   function doAct(key) {
     var p = key.split(':'), m = S.chat[+p[0]], a = m && m.a && m.a[+p[1]]; if (!a) return;
+    if (a.say && a.say.indexOf('…') >= 0) { var inp = $('#inp'); if (inp) { inp.value = a.say.split('…')[0]; inp.focus(); } return; }
     if (a.say) return handle(a.say);
     if (a.share) { shareNote(a.share.split('\n')[0], a.share.split('\n').slice(1).join('\n')).then(function (ok) { if (!ok) { navigator.clipboard && navigator.clipboard.writeText(a.share.split('\n').slice(1).join('\n')); window.open('https://keep.google.com/', '_blank', 'noopener'); toast('Copied. Paste it into a new Keep note.'); } }); return; }
     if (a.pick) {
@@ -685,6 +720,6 @@
   syncPush(); setInterval(syncPush, 10 * 60e3);
   document.addEventListener('visibilitychange', function () { if (!document.hidden) { tick(); syncPush(); } });
   window.addEventListener('online', syncPush);
-  if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(function () {});
+  if ('serviceWorker' in navigator) { var hadSW = !!navigator.serviceWorker.controller; navigator.serviceWorker.register('sw.js', { updateViaCache: 'none' }).then(function (rg) { rg.update(); document.addEventListener('visibilitychange', function () { if (!document.hidden) rg.update(); }); }).catch(function () {}); navigator.serviceWorker.addEventListener('controllerchange', function () { if (hadSW && !window.__rl) { window.__rl = 1; location.reload(); } }); }
   window.JV = { handle: handle, S: function () { return S; }, setHabit: setHabit, bigStreak: bigStreak };
 })();

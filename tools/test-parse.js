@@ -24,6 +24,9 @@ const cases = [
   ['call mum', 'call'], ['save mum number 0771234567', 'contact'], ["ushan's number is +94 77 123 4567", 'contact'],
   ['navigate to galle face', 'maps'], ['nearest mosque', 'maps'], ['play surah rahman', 'play'], ['what is the capital of japan', 'search'],
   ['new habit meditate every day at 7am', 'addHabit'], ['track reading', 'addHabit'], ['my streaks', 'streak'], ['delete habit gym', 'delHabit'],
+  ['hello can you hear me', 'hear'], ['can you send messages for me', 'can'], ['are you there', 'hear'], ['how are you jarvis', 'small'],
+  ['hello jarvis remind me to drink water at 3pm', 'reminder'], ['can you remind me to call mum at 6pm', 'reminder'], ['can you set alarms', 'can'],
+  ['could you whatsapp mum saying I am home', 'whatsapp'], ['do you track habits', 'can'], ['hey there', 'greet'], ['good night', 'small'],
   ['remnid me to stretch in 10 minutes', 'reminder'], ['prayed fudger and asar', 'pray'], ['what time is it', 'time'], ["what's on my list", 'listTasks'], ['call the bank tomorrow at 10', 'reminder'], ['blah blah', 'unknown'], ['what can you do', 'help'],
 ];
 let fail = 0;

@@ -151,8 +151,13 @@
   function parse(raw, now) {
     now = now || new Date();
     var s = norm(raw);
+    // "hello jarvis, remind me…" -> drop the greeting when a command follows
+    var g = s.match(/^(hi|hello|hey|yo|hiya|salaam|salam|assalamu ?alaikum|good (?:morning|afternoon|evening))[ ,]+(.{3,})$/);
+    if (g && !/^(there|jarvis|buddy|mate|sir)$/.test(g[2])) s = g[2];
+    var q = s.match(/^(?:can|could|will|would|do|are|is it possible (?:for|that)|are you able to|is there a way to)(?: you)?(?: be able to| able to)? (.+)$/);
     s = s.replace(/^(please|can you|could you|would you|will you|i want you to|i'd like you to|i need you to|go ahead and|quickly|just|jarvis)\s+/, '').replace(/^(please|just)\s+/, '').replace(/ (please|thanks|thank you|for me|jarvis)$/, '').trim();
     var r = parse1(s, raw, now);
+    if (q && (r.intent === 'unknown' || r.guessed || /^(email|whatsapp|keep|calendar|call|search)$/.test(r.intent) && !/\b(to|saying|that|about|at|tomorrow|today)\b/.test(q[1]))) return { intent: 'can', q: q[1] };
     if (r.intent === 'unknown' || r.guessed) { var f = fuzzyFix(s); if (f) { var r2 = parse1(f, f, now); if (r2.intent !== 'unknown') { r2.fuzzy = true; return r2; } } }
     return r;
   }
@@ -167,11 +172,18 @@
   function parse1(s, raw, now) {
     var m;
     if (!s) return { intent: 'greet' };
+    if (/^(hear|understand) me$|^(can|do) you hear me|^are you (there|listening|on|awake|working|alive|ok)|^(you there|anyone there|testing|test|mic test|is this (thing )?(on|working)|can you understand me|hello\?*)( jarvis)?$/.test(s)) return { intent: 'hear' };
+    if (/^(how are you|how're you|how are things|how's it going|how do you do|what's up|whats up|sup|you good|how have you been)\b/.test(s)) return { intent: 'small', k: 'how' };
+    if (/^(who (made|built|created) you|who's your (creator|boss|owner))/.test(s)) return { intent: 'small', k: 'who' };
+    if (/^(good ?night|bye|goodbye|see you|later|sleep well|i'm going to (sleep|bed)|going to sleep)\b/.test(s)) return { intent: 'small', k: 'bye' };
+    if (/^(yes|yeah|yep|sure|ok|okay|alright|fine|cool|got it|right|no|nope|nah)$/.test(s)) return { intent: 'small', k: 'ok' };
+    if (/^(i love you|you're (great|awesome|the best|amazing)|good boy|nice one)/.test(s)) return { intent: 'thanks' };
+    if (/^(you're (useless|stupid|dumb|wrong)|that's wrong|you suck|what\?*|huh)$/.test(s)) return { intent: 'small', k: 'sorry' };
     if (/^(stop|dismiss|turn off|shut up|silence|enough|ok i'm up|i'm up|i am up|alarm off)( the| that)?( alarm| it)?$/.test(s)) return { intent: 'stopAlarm' };
     if ((m = s.match(new RegExp('^snooze(?: it| that| the alarm| reminder)?(?: for)?(?: ' + NW + ' ?(min|minutes?|mins?|hours?|hrs?))?$')))) return { intent: 'snooze', mins: m[1] ? num(m[1]) * (/^h/.test(m[2]) ? 60 : 1) : 10 };
     if (/^(undo|undo that|cancel that|scratch that|never ?mind|forget (it|that)|delete that|remove that|that's wrong|wrong)$/.test(s)) return { intent: 'undo' };
 
-    if (/^(hi|hello|hey|yo|salaam|assalamu ?alaikum|good (morning|afternoon|evening)|wake up|are you there)\b/.test(s) && s.split(' ').length <= 4) return { intent: 'greet' };
+    if (/^(hi|hello|hey|yo|hiya|salaam|salam|assalamu ?alaikum|good (morning|afternoon|evening)|wake up|morning)\b/.test(s) && s.split(' ').length <= 5) return { intent: 'greet' };
     if (/^(thanks|thank you|cheers|nice|great job|good job|well done)\b/.test(s)) return { intent: 'thanks' };
     if (/^(who are you|what are you|what's your name|what can you do|help|help me|commands|what can i say|how do i use (you|this))$/.test(s)) return { intent: 'help' };
     if (/^(what('s| is) the )?(time|date|day)( is it)?( now| today)?$|^what time is it/.test(s)) return { intent: 'time' };
